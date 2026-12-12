@@ -1,0 +1,52 @@
+.DEFAULT_GOAL := help
+PROFILE := python-core
+PRE_COMMIT := uvx --from pre-commit==4.3.0 pre-commit
+.PHONY: help sync lock hooks format format-check lint typecheck test build quality-all check check-all test-integration github-protect diagnostics
+
+help: ## Show available commands
+	@awk 'BEGIN {FS = ":.*## "}; /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+sync: ## Install exact dependencies from uv.lock
+	uv sync --frozen
+
+lock: ## Refresh uv.lock
+	uv lock
+
+hooks: ## Install pre-commit and pre-push hooks
+	@test -d .git || (echo "Run git init -b main first" >&2; exit 1)
+	$(PRE_COMMIT) install --hook-type pre-commit --hook-type pre-push
+
+format: ## Format Python and apply safe lint fixes
+	uv run ruff format .
+	uv run ruff check --fix .
+
+format-check: ## Check Python formatting without changing files
+	uv run ruff format --check .
+
+lint: ## Lint Python
+	uv run ruff check .
+
+typecheck: ## Run strict static type checking
+	uv run mypy src tests
+
+test: ## Run unit tests
+	uv run pytest tests --ignore=tests/integration
+
+build: ## Build wheel and source distribution
+	uv build
+
+diagnostics: ## Run deterministic CLI diagnostics
+	uv run modal-vllm-concurrency diagnostics
+
+test-integration: ## Run CLI integration tests
+	uv run pytest tests/integration
+
+quality-all: format-check lint typecheck test ## Always-run pre-commit quality gate
+
+check: ## Run every pre-commit hook over the repository
+	$(PRE_COMMIT) run --all-files --hook-stage manual
+
+check-all: check build test-integration ## Add builds and integration tests
+
+github-protect: ## Apply main protection; set DRY_RUN=1 to print only
+	python3 scripts/github_protect.py $(if $(filter 1 true yes,$(DRY_RUN)),--dry-run,)
