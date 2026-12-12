@@ -22,3 +22,6 @@ GPU_MEMORY_GIB: Final = 32.0
 SCALEDOWN_WINDOW_S: Final = 60
 
 PHASE1_CAP_USD: Final = 25.0
+PER_RUN_CAP_USD: Final = 3.0
+# Billing reports for this project start from the day the project began.
+PROJECT_START: Final = "2026-12-12"
