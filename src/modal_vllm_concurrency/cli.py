@@ -11,6 +11,7 @@ from modal_vllm_concurrency import apps, pins
 from modal_vllm_concurrency.cost import hourly_cost, storage_cost
 from modal_vllm_concurrency.planned_runs import GPU_CONTAINER, PHASE1_RUNS
 from modal_vllm_concurrency.rates import Rates, load_rates, refresh_rates
+from modal_vllm_concurrency.spend import LedgerEntry, fetch_billed, ledger_total, read_ledger
 
 # Qwen3-8B safetensors plus tokenizer: 16.4 GB = 15.3 GiB.
 MODEL_STORAGE_GIB = 15.3
@@ -24,6 +25,7 @@ def build_parser() -> argparse.ArgumentParser:
     subcommands.add_parser("stop", help="stop this project's Modal apps and confirm")
     subcommands.add_parser("rates", help="refresh configs/rates.json from Modal's live prices")
     subcommands.add_parser("cost", help="print rates and Phase 1 cost estimates")
+    subcommands.add_parser("spend", help="print the spend ledger next to Modal's bill")
     return parser
 
 
@@ -61,6 +63,23 @@ def cost_report(rates: Rates) -> str:
     return "\n".join(lines)
 
 
+def spend_report(entries: list[LedgerEntry], billed_usd: float) -> str:
+    estimated = ledger_total(entries)
+    lines = [f"Ledger (results/spend_ledger.jsonl): {len(entries)} run(s)"]
+    lines += [
+        f"  {entry.at[:16]}  stage {entry.stage}  ${entry.estimate_usd:7.4f}  {entry.run}"
+        for entry in entries
+    ]
+    lines += [
+        f"  estimated total  ${estimated:.4f}",
+        f"Modal billed (project tag, since {pins.PROJECT_START}; lags ~1 h)  ${billed_usd:.4f}",
+        f"Billed minus estimated  ${billed_usd - estimated:+.4f}",
+        f"Left under the ${pins.PHASE1_CAP_USD:g} Phase 1 cap  "
+        f"${pins.PHASE1_CAP_USD - max(estimated, billed_usd):.4f}",
+    ]
+    return "\n".join(lines)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = build_parser().parse_args(argv)
     if arguments.command == "pins":
@@ -87,6 +106,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if arguments.command == "cost":
         print(cost_report(load_rates()))
+        return 0
+    if arguments.command == "spend":
+        print(spend_report(read_ledger(), float(fetch_billed())))
         return 0
     raise AssertionError(f"unhandled command: {arguments.command}")
 
