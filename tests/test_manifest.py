@@ -5,7 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from modal_vllm_concurrency.manifest import compare_files, load_manifest, present_files
+from modal_vllm_concurrency.manifest import (
+    compare_files,
+    load_manifest,
+    present_files,
+    snapshot_subdir,
+)
 
 EXPECTED = {"config.json": 728, "model-00001-of-00005.safetensors": 3996250744}
 
@@ -56,3 +61,9 @@ def test_manifest_for_another_revision_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="not the pin"):
         load_manifest(other)
+
+
+def test_snapshot_subdir_is_the_pinned_revision_in_hugging_face_cache_layout() -> None:
+    assert snapshot_subdir() == (
+        "models--Qwen--Qwen3-8B/snapshots/b968826d9c46dd6066d109eabc6255188de91218"
+    )
