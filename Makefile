@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 PROFILE := python-core
 PRE_COMMIT := uvx --from pre-commit==4.3.0 pre-commit
-.PHONY: help sync lock hooks format format-check lint typecheck test build quality-all check check-all test-integration github-protect diagnostics
+.PHONY: help sync lock hooks format format-check lint typecheck test build quality-all check check-all test-integration github-protect setup pins ps stop
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "}; /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -35,8 +35,18 @@ test: ## Run unit tests
 build: ## Build wheel and source distribution
 	uv build
 
-diagnostics: ## Run deterministic CLI diagnostics
-	uv run modal-vllm-concurrency diagnostics
+setup: sync hooks pins ## Install deps and hooks, check pins and Modal login
+	uv run modal profile current
+	uv run modal app list > /dev/null
+
+pins: ## Print pinned versions; fail if the installed modal differs
+	uv run modal-vllm-concurrency pins
+
+ps: ## List this project's active Modal apps
+	uv run modal-vllm-concurrency ps
+
+stop: ## Stop every project Modal app and confirm none remain
+	uv run modal-vllm-concurrency stop
 
 test-integration: ## Run CLI integration tests
 	uv run pytest tests/integration
