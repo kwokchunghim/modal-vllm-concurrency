@@ -36,6 +36,18 @@ it passed.
   local databases, model artifacts, raw datasets, Supabase volumes, or credentials.
 
 
+## Project rules
+
+- Plans: `docs/plan.md` is the top-level plan. Write a stage plan in `docs/stages/` before
+  writing code for that stage.
+- Tooling: run everything through `uv` (`uv run`, `uv sync`). Run Modal as
+  `uv run modal`, never a globally installed CLI.
+- Spend: run Modal work only through a `make` target that prints a cost estimate and
+  checks it against the budget caps first. Tag every Modal App with the project tag.
+  End every session with `make stop` and confirm nothing is still running.
+- Pull requests: one logical change per PR. Each PR needs a clear test plan, green CI,
+  a short and accurate description, and a human's approval. Never merge a PR yourself.
+
 ## Git workflow
 
 Preserve or resolve existing worktree changes. Switch to `main`, fast-forward with
