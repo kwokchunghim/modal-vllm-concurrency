@@ -8,6 +8,12 @@ from collections.abc import Sequence
 from importlib.metadata import version
 
 from modal_vllm_concurrency import apps, pins
+from modal_vllm_concurrency.cost import hourly_cost, storage_cost
+from modal_vllm_concurrency.planned_runs import GPU_CONTAINER, PHASE1_RUNS
+from modal_vllm_concurrency.rates import Rates, load_rates, refresh_rates
+
+# Qwen3-8B safetensors plus tokenizer: 16.4 GB = 15.3 GiB.
+MODEL_STORAGE_GIB = 15.3
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -16,6 +22,8 @@ def build_parser() -> argparse.ArgumentParser:
     subcommands.add_parser("pins", help="print pinned versions; fail if modal differs")
     subcommands.add_parser("ps", help="list this project's active Modal apps")
     subcommands.add_parser("stop", help="stop this project's Modal apps and confirm")
+    subcommands.add_parser("rates", help="refresh configs/rates.json from Modal's live prices")
+    subcommands.add_parser("cost", help="print rates and Phase 1 cost estimates")
     return parser
 
 
@@ -28,6 +36,29 @@ def pins_report() -> dict[str, str]:
         "gpu": pins.GPU,
         "app_prefix": pins.APP_PREFIX,
     }
+
+
+def cost_report(rates: Rates) -> str:
+    gpu = rates.gpu_hour_cost(pins.GPU)
+    lines = [
+        f"Rates fetched {rates.fetched_on} (configs/rates.json)",
+        f"  GPU {pins.GPU}: ${gpu:.4f}/h",
+        f"  CPU: ${rates.cpu_core_hour:.4f}/core/h   memory: ${rates.mem_gib_hour:.4f}/GiB/h",
+        f"  GPU container ({pins.GPU} + {pins.GPU_CPU_CORES:g} cores + "
+        f"{pins.GPU_MEMORY_GIB:g} GiB): ${hourly_cost(GPU_CONTAINER, rates):.4f}/h",
+        "",
+        "Phase 1 planned runs (estimates, before retries):",
+    ]
+    total = 0.0
+    for run in PHASE1_RUNS:
+        estimate = run.estimate(rates)
+        total += estimate
+        lines.append(f"  stage {run.stage}  ${estimate:7.4f}  {run.name}")
+    storage = storage_cost(MODEL_STORAGE_GIB, 1, rates)
+    total += storage
+    lines.append(f"  storage  ${storage:7.4f}  model on a Volume, per month kept")
+    lines.append(f"  total    ${total:7.4f}  of the ${pins.PHASE1_CAP_USD:g} Phase 1 cap")
+    return "\n".join(lines)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -49,6 +80,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"still active after stop: {names}")
             return 1
         print("0 active project apps")
+        return 0
+    if arguments.command == "rates":
+        snapshot = refresh_rates()
+        print(f"wrote configs/rates.json ({len(snapshot) - 1} prices, {snapshot['fetched_on']})")
+        return 0
+    if arguments.command == "cost":
+        print(cost_report(load_rates()))
         return 0
     raise AssertionError(f"unhandled command: {arguments.command}")
 

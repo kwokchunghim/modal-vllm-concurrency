@@ -15,3 +15,10 @@ VLLM_VERSION: Final = "0.35.0"
 MODEL_ID: Final = "Qwen/Qwen3-8B"
 MODEL_REVISION: Final = "b968826d9c46dd6066d109eabc6255188de91218"
 GPU: Final = "A10"
+
+# What each GPU container reserves. Modal bills CPU and memory on top of the GPU.
+GPU_CPU_CORES: Final = 4.0
+GPU_MEMORY_GIB: Final = 32.0
+SCALEDOWN_WINDOW_S: Final = 60
+
+PHASE1_CAP_USD: Final = 25.0

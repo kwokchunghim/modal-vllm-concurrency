@@ -1,0 +1,17 @@
+{
+  "fetched_on": "2026-12-12",
+  "cpu_hour_cost": "0.04730",
+  "gpu_hour_cost_a100_40gb": "2.19000",
+  "gpu_hour_cost_a100_80gb": "2.69000",
+  "gpu_hour_cost_a10g": "0.99000",
+  "gpu_hour_cost_b200": "7.49000",
+  "gpu_hour_cost_b300": "8.99000",
+  "gpu_hour_cost_h100": "4.29000",
+  "gpu_hour_cost_h200": "4.99000",
+  "gpu_hour_cost_l4": "0.74000",
+  "gpu_hour_cost_l40s": "1.99000",
+  "gpu_hour_cost_rtx6000": "3.39000",
+  "gpu_hour_cost_t4": "0.54000",
+  "mem_gib_hour_cost": "0.00800",
+  "volume_storage_gib_month_cost": "0.09000"
+}
