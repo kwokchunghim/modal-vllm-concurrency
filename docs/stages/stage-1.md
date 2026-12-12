@@ -108,7 +108,7 @@ Stage 1 is done when **all** of these are true:
 2. `make cost` prints, from the committed snapshot, an A10 + 4 cores + 32 GiB rate of **$1.4352/h**, plus an estimate per later run.
 3. `make weights` finishes. A second run is a no-op that reports every file already present.
 4. `make weights-verify` passes in a container with internet access off: all 5 weight shards plus the config and tokenizer files are present at the exact sizes Hugging Face lists (16.4 GB total).
-5. `modal volume ls vllm-bench-hf` shows those files.
+5. The files live on the Volume, not in one container: `make weights-verify` reads them from a fresh container that did not download them.
 6. The ledger has an entry for each Stage 1 run. `make spend` shows Modal's billed amount for the project tag, within $0.05 of the ledger (allowing for billing delay).
 7. `make ps` shows nothing running.
 8. All five PRs merged into `main` through GitHub, each with green CI. No direct pushes to `main`.

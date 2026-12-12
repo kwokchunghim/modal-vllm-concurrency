@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 PROFILE := python-core
 PRE_COMMIT := uvx --from pre-commit==4.3.0 pre-commit
-.PHONY: help sync lock hooks format format-check lint typecheck test build quality-all check check-all test-integration github-protect setup pins ps stop rates cost spend
+.PHONY: help sync lock hooks format format-check lint typecheck test build quality-all check check-all test-integration github-protect setup pins ps stop rates cost spend manifest weights weights-verify
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "}; /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -56,6 +56,17 @@ cost: ## Print rates and Phase 1 cost estimates from configs/rates.json
 
 spend: ## Print the spend ledger next to Modal's billed cost for this project
 	uv run modal-vllm-concurrency spend
+
+manifest: ## Refresh configs/model_manifest.json from Hugging Face
+	uv run modal-vllm-concurrency manifest
+
+weights: ## Budget-check, then copy the pinned model into the Modal Volume (CPU only)
+	uv run modal-vllm-concurrency approve weights-download
+	uv run modal run -m modal_vllm_concurrency.weights::download_main
+
+weights-verify: ## Budget-check, then check the Volume's model files with internet off
+	uv run modal-vllm-concurrency approve weights-verify
+	uv run modal run -m modal_vllm_concurrency.weights::verify_main
 
 test-integration: ## Run CLI integration tests
 	uv run pytest tests/integration

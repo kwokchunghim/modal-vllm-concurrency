@@ -11,6 +11,7 @@ requires-python = ">=3.12,<3.13"
 license = { text = "MIT" }
 authors = [{ name = "Tony Kwok" }]
 dependencies = [
+    "huggingface-hub[hf-xet]==2.7.0",
     "modal==1.7.0",
 ]
 
