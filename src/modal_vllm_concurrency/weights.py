@@ -13,12 +13,7 @@ from typing import Any
 import modal
 
 from modal_vllm_concurrency import pins
-from modal_vllm_concurrency.manifest import (
-    compare_files,
-    load_manifest,
-    present_files,
-    snapshot_subdir,
-)
+from modal_vllm_concurrency.manifest import compare_files, load_manifest, present_files
 from modal_vllm_concurrency.planned_runs import CPU_JOB
 
 app = modal.App(f"{pins.APP_PREFIX}-weights", tags={"project": pins.PROJECT_TAG, "stage": "1"})
@@ -41,7 +36,8 @@ resources: dict[str, Any] = {
 
 
 def _snapshot_dir() -> Path:
-    return Path(pins.HF_CACHE_DIR, snapshot_subdir())
+    repo_folder = "models--" + pins.MODEL_ID.replace("/", "--")
+    return Path(pins.HF_CACHE_DIR, repo_folder, "snapshots", pins.MODEL_REVISION)
 
 
 def _summary(path: Path, started: float, status: str) -> dict[str, Any]:

@@ -30,11 +30,6 @@ def load_manifest(path: Path = MANIFEST_PATH) -> dict[str, int]:
     return {name: int(size) for name, size in document["files"].items()}
 
 
-def snapshot_subdir() -> str:
-    """Where the pinned revision sits inside a Hugging Face cache, such as the Volume."""
-    return f"models--{pins.MODEL_ID.replace('/', '--')}/snapshots/{pins.MODEL_REVISION}"
-
-
 def present_files(snapshot_dir: Path) -> dict[str, int]:
     """File name -> size for a Hugging Face snapshot folder (its files are symlinks)."""
     return {

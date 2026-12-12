@@ -4,15 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
-import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from importlib.metadata import version
 
 from modal_vllm_concurrency import apps, pins
 from modal_vllm_concurrency.cost import hourly_cost, storage_cost
-from modal_vllm_concurrency.manifest import fetch_manifest, snapshot_subdir, write_manifest
+from modal_vllm_concurrency.manifest import fetch_manifest, write_manifest
 from modal_vllm_concurrency.planned_runs import GPU_CONTAINER, PHASE1_RUNS, planned_run
 from modal_vllm_concurrency.rates import Rates, load_rates, refresh_rates
 from modal_vllm_concurrency.spend import (
@@ -40,7 +38,6 @@ def build_parser() -> argparse.ArgumentParser:
     approve = subcommands.add_parser("approve", help="budget-check a planned run and log it")
     approve.add_argument("run", help="planned run key, e.g. weights-download")
     subcommands.add_parser("manifest", help="refresh configs/model_manifest.json from Hugging Face")
-    subcommands.add_parser("weights-ls", help="list the pinned model's files on the Modal Volume")
     return parser
 
 
@@ -151,11 +148,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         write_manifest(files)
         print(f"wrote configs/model_manifest.json ({len(files)} files)")
         return 0
-    if arguments.command == "weights-ls":
-        path = snapshot_subdir()
-        print(f"Volume {pins.HF_VOLUME}: {path}", flush=True)
-        modal_ls = [sys.executable, "-m", "modal", "volume", "ls", pins.HF_VOLUME, path]
-        return subprocess.run(modal_ls, check=False).returncode
     raise AssertionError(f"unhandled command: {arguments.command}")
 
 
