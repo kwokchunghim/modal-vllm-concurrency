@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 PROFILE := python-core
 PRE_COMMIT := uvx --from pre-commit==4.3.0 pre-commit
-.PHONY: help sync lock hooks format format-check lint typecheck test build quality-all check check-all test-integration github-protect setup pins ps stop
+.PHONY: help sync lock hooks format format-check lint typecheck test build quality-all check check-all test-integration github-protect setup pins ps stop rates cost
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "}; /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -47,6 +47,12 @@ ps: ## List this project's active Modal apps
 
 stop: ## Stop every project Modal app and confirm none remain
 	uv run modal-vllm-concurrency stop
+
+rates: ## Refresh configs/rates.json from Modal's live prices
+	uv run modal-vllm-concurrency rates
+
+cost: ## Print rates and Phase 1 cost estimates from configs/rates.json
+	uv run modal-vllm-concurrency cost
 
 test-integration: ## Run CLI integration tests
 	uv run pytest tests/integration
