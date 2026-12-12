@@ -5,23 +5,50 @@ from __future__ import annotations
 import argparse
 import json
 from collections.abc import Sequence
+from importlib.metadata import version
 
-from modal_vllm_concurrency.diagnostics import run_diagnostics
-from modal_vllm_concurrency.testing import FakeModelClient
+from modal_vllm_concurrency import apps, pins
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="modal-vllm-concurrency")
     subcommands = parser.add_subparsers(dest="command", required=True)
-    subcommands.add_parser("diagnostics", help="run deterministic local diagnostics")
+    subcommands.add_parser("pins", help="print pinned versions; fail if modal differs")
+    subcommands.add_parser("ps", help="list this project's active Modal apps")
+    subcommands.add_parser("stop", help="stop this project's Modal apps and confirm")
     return parser
+
+
+def pins_report() -> dict[str, str]:
+    return {
+        "modal_pinned": pins.MODAL_VERSION,
+        "modal_installed": version("modal"),
+        "vllm": pins.VLLM_VERSION,
+        "model": f"{pins.MODEL_ID}@{pins.MODEL_REVISION}",
+        "gpu": pins.GPU,
+        "app_prefix": pins.APP_PREFIX,
+    }
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = build_parser().parse_args(argv)
-    if arguments.command == "diagnostics":
-        client = FakeModelClient({"diagnostic probe": "diagnostic-ok"})
-        print(json.dumps(run_diagnostics(client).as_dict(), sort_keys=True))
+    if arguments.command == "pins":
+        report = pins_report()
+        print(json.dumps(report, indent=2))
+        return 0 if report["modal_installed"] == report["modal_pinned"] else 1
+    if arguments.command == "ps":
+        active = apps.list_active()
+        for row in active:
+            print(f"{row.app_id}  {row.name}  {row.state}  tasks={row.tasks}")
+        print(f"{len(active)} active project app(s)")
+        return 0
+    if arguments.command == "stop":
+        remaining = apps.stop_all()
+        if remaining:
+            names = ", ".join(row.name for row in remaining)
+            print(f"still active after stop: {names}")
+            return 1
+        print("0 active project apps")
         return 0
     raise AssertionError(f"unhandled command: {arguments.command}")
 

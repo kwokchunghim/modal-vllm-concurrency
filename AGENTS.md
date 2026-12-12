@@ -25,8 +25,8 @@ it passed.
 
 ## AI, data, and operations
 
-- Keep model integrations behind typed provider-neutral interfaces. Default tests to
-  deterministic fakes; live-provider tests are opt-in.
+- Default tests are offline and free. Anything that calls Modal or spends money is a
+  `make` target, never part of `make test`.
 - Redact PII, prompts, credentials, and sensitive features from logs and traces.
 - Define evaluation datasets, quality thresholds, provider budgets, and failure behavior
   before enabling production AI paths.

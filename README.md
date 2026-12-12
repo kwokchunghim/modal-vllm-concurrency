@@ -4,8 +4,8 @@ Modal request-count autoscaling vs vLLM KV-cache capacity under bursty mixed-len
 
 Profile: `python-core` · License: `MIT`
 
-This is a Python 3.12/uv package with a provider-neutral `ModelClient` protocol,
-deterministic test fake, declarative configuration, and CLI diagnostics.
+See [`docs/plan.md`](docs/plan.md) for what the project measures and why, and
+[`docs/stages/`](docs/stages/) for each stage's detailed plan.
 
 
 ## Start locally
@@ -17,7 +17,8 @@ make hooks
 make check-all
 ```
 
-Run diagnostics with `make diagnostics`.
+Run `make setup` once (it also checks the Modal login). `make ps` lists this project's
+running Modal apps; `make stop` stops them and confirms none remain.
 
 
 ## Quality commands
