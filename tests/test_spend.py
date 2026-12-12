@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -12,6 +14,7 @@ from modal_vllm_concurrency.spend import (
     append_entry,
     billed_for_project,
     check_budget,
+    fetch_billed,
     ledger_total,
     read_ledger,
 )
@@ -69,6 +72,25 @@ def test_billed_cost_counts_only_this_projects_tagged_items() -> None:
     ]
 
     assert billed_for_project(items, "vllm-bench") == Decimal("0.2610")
+
+
+def test_fetch_billed_reads_hourly_intervals_so_todays_runs_appear(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Like Modal: complete intervals only, so a run earlier today is missing from daily
+    # totals until the day ends, but present in hourly ones.
+    def report(*, start: Any, resolution: str = "d", tag_names: Any = None) -> list[Any]:
+        if resolution != "h":
+            return []
+        return [
+            {"cost": Decimal("0.0136"), "tags": {"project": "vllm-bench"}},
+            {"cost": Decimal("0.0004"), "tags": {"project": "vllm-bench"}},
+        ]
+
+    workspace = SimpleNamespace(billing=SimpleNamespace(report=report))
+    monkeypatch.setattr("modal.Workspace.from_context", lambda: workspace)
+
+    assert fetch_billed("2026-12-12") == Decimal("0.0140")
 
 
 def test_spend_report_shows_gap_and_budget_left_from_the_larger_figure() -> None:

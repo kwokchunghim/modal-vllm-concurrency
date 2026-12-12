@@ -82,7 +82,13 @@ def billed_for_project(items: Iterable[Any], project: str = pins.PROJECT_TAG) ->
 
 
 def fetch_billed(since: str = pins.PROJECT_START) -> Decimal:
-    """Modal's billed cost for this project's tagged apps since a UTC date. Lags by ~1 hour."""
+    """Modal's billed cost for this project's tagged apps since a UTC date.
+
+    Modal reports complete intervals only, so hourly resolution is needed for today's runs
+    to appear; the current hour shows up once it ends.
+    """
     start = datetime.fromisoformat(since).replace(tzinfo=UTC)
-    report = modal.Workspace.from_context().billing.report(start=start, tag_names=["project"])
+    report = modal.Workspace.from_context().billing.report(
+        start=start, resolution="h", tag_names=["project"]
+    )
     return billed_for_project(report)
