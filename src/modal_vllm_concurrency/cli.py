@@ -5,13 +5,22 @@ from __future__ import annotations
 import argparse
 import json
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from importlib.metadata import version
 
 from modal_vllm_concurrency import apps, pins
 from modal_vllm_concurrency.cost import hourly_cost, storage_cost
-from modal_vllm_concurrency.planned_runs import GPU_CONTAINER, PHASE1_RUNS
+from modal_vllm_concurrency.manifest import fetch_manifest, write_manifest
+from modal_vllm_concurrency.planned_runs import GPU_CONTAINER, PHASE1_RUNS, planned_run
 from modal_vllm_concurrency.rates import Rates, load_rates, refresh_rates
-from modal_vllm_concurrency.spend import LedgerEntry, fetch_billed, ledger_total, read_ledger
+from modal_vllm_concurrency.spend import (
+    LedgerEntry,
+    append_entry,
+    check_budget,
+    fetch_billed,
+    ledger_total,
+    read_ledger,
+)
 
 # Qwen3-8B safetensors plus tokenizer: 16.4 GB = 15.3 GiB.
 MODEL_STORAGE_GIB = 15.3
@@ -26,6 +35,9 @@ def build_parser() -> argparse.ArgumentParser:
     subcommands.add_parser("rates", help="refresh configs/rates.json from Modal's live prices")
     subcommands.add_parser("cost", help="print rates and Phase 1 cost estimates")
     subcommands.add_parser("spend", help="print the spend ledger next to Modal's bill")
+    approve = subcommands.add_parser("approve", help="budget-check a planned run and log it")
+    approve.add_argument("run", help="planned run key, e.g. weights-download")
+    subcommands.add_parser("manifest", help="refresh configs/model_manifest.json from Hugging Face")
     return parser
 
 
@@ -80,6 +92,23 @@ def spend_report(entries: list[LedgerEntry], billed_usd: float) -> str:
     return "\n".join(lines)
 
 
+def approve_run(key: str) -> LedgerEntry:
+    """Estimate a planned run, refuse it if over budget, otherwise record it in the ledger."""
+    run = planned_run(key)
+    rates = load_rates()
+    estimate = run.estimate(rates)
+    check_budget(estimate, ledger_total(read_ledger()))
+    entry = LedgerEntry(
+        at=datetime.now(UTC).isoformat(timespec="seconds"),
+        stage=run.stage,
+        run=run.key,
+        estimate_usd=round(estimate, 4),
+        rates_fetched_on=rates.fetched_on,
+    )
+    append_entry(entry)
+    return entry
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = build_parser().parse_args(argv)
     if arguments.command == "pins":
@@ -109,6 +138,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if arguments.command == "spend":
         print(spend_report(read_ledger(), float(fetch_billed())))
+        return 0
+    if arguments.command == "approve":
+        entry = approve_run(arguments.run)
+        print(f"approved {entry.run}: estimate ${entry.estimate_usd:.4f}, logged to the ledger")
+        return 0
+    if arguments.command == "manifest":
+        files = fetch_manifest()
+        write_manifest(files)
+        print(f"wrote configs/model_manifest.json ({len(files)} files)")
         return 0
     raise AssertionError(f"unhandled command: {arguments.command}")
 
