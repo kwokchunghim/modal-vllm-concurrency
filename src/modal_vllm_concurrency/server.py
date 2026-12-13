@@ -1,21 +1,30 @@
 """The vLLM Server: Qwen3-8B on one A10, with weights read from the Volume and internet access off.
 
 Deploy with `make deploy`. Nothing runs, and nothing is billed, until a request arrives.
-`make ask` sends one, after the budget check.
+`make ask` sends one, after the budget check. Each container times its own start-up
+and saves it to the runs Volume; `make runs` copies the records home.
 """
 
 from __future__ import annotations
 
+import json
+import os
+import socket
 import subprocess
+import threading
+import time
+from pathlib import Path
 
 import modal
 
 from modal_vllm_concurrency import pins
+from modal_vllm_concurrency.phases import StartupLog, follow
 
 app = modal.App(pins.SERVER_APP, tags={"project": pins.PROJECT_TAG, "stage": "2"})
 
 # Filled by `make weights`; deploying fails if it does not exist yet.
 hf_cache = modal.Volume.from_name(pins.HF_VOLUME, version=2)
+runs = modal.Volume.from_name(pins.RUNS_VOLUME, create_if_missing=True, version=2)
 
 image = (
     modal.Image.from_registry(pins.CUDA_IMAGE, add_python="3.12")
@@ -47,12 +56,22 @@ def vllm_command() -> list[str]:
     ]
 
 
+def save_startup(startup: StartupLog) -> None:
+    """Write this container's start-up record to the runs Volume and commit it."""
+    task_id = os.environ.get("MODAL_TASK_ID") or socket.gethostname()
+    path = Path(pins.RUNS_DIR) / task_id / "startup.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(startup.record(task_id), indent=2) + "\n")
+    runs.commit()
+    print(f"start-up record saved to {pins.RUNS_VOLUME}:/{task_id}/startup.json", flush=True)
+
+
 @app.server(
     image=image,
     gpu=pins.GPU,
     cpu=pins.GPU_CPU_CORES,
     memory=int(pins.GPU_MEMORY_GIB * 1024),
-    volumes={pins.HF_CACHE_DIR: hf_cache.with_mount_options(read_only=True)},
+    volumes={pins.HF_CACHE_DIR: hf_cache.with_mount_options(read_only=True), pins.RUNS_DIR: runs},
     min_containers=0,
     max_containers=pins.MAX_CONTAINERS,
     scaledown_window=pins.SCALEDOWN_WINDOW_S,
@@ -66,7 +85,20 @@ class VllmServer:
 
     @modal.enter()
     def start(self) -> None:
-        self.process = subprocess.Popen(vllm_command())
+        startup = StartupLog(started_at=time.time())
+        self.process = subprocess.Popen(
+            vllm_command(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env={**os.environ, "PYTHONUNBUFFERED": "1"},
+        )
+        # Copy vLLM's output to the container log (fd 1), timing each line as it arrives.
+        log = open(1, "wb", closefd=False)  # noqa: SIM115 - fd 1 stays open for the container
+        threading.Thread(
+            target=follow,
+            args=(self.process.stdout, log, startup, save_startup, time.time),
+            daemon=True,
+        ).start()
 
     @modal.exit()
     def stop(self) -> None:

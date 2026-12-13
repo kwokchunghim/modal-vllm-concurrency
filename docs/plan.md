@@ -15,14 +15,14 @@ client ──► Modal (autoscaler: "how many requests are in flight per contain
 
 Modal adds containers when the number of in-flight *requests* per container passes a configured target (`target_concurrency`). vLLM runs out of room when the *tokens* it holds fill the GPU's memory. One request can be 300 tokens or 3,300 tokens, so the same request count can mean very different loads.
 
-**Worked example.** The setup is an 8B model on a 24 GB GPU, with room for roughly 29,000 tokens.
+**Worked example.** The setup is an 8B model on a 24 GB GPU, with room for 18,944 tokens (measured in Stage 2).
 
 | 16 requests in flight | Tokens held | Fits? | What Modal's autoscaler sees |
 |---|---|---|---|
-| short (200 in + 150 out) | ~5,600 | yes, 19% full | 16 |
-| long (3,000 in + 300 out) | ~52,800 | no, only ~9 fit; the rest queue | 16 |
+| short (200 in + 150 out) | ~5,600 | yes, 30% full | 16 |
+| long (3,000 in + 300 out) | ~52,800 | no, only ~5 fit; the rest queue | 16 |
 
-The autoscaler gets the same signal, and users get the opposite outcome. A target tuned on short traffic never scales out for a long burst. A target tuned on long traffic keeps three times too many GPUs running for short traffic. The project measures how bad this is, prices it, and tests a fix.
+The autoscaler gets the same signal, and users get the opposite outcome. A target tuned on short traffic never scales out for a long burst. A target tuned on long traffic (about 5) spreads 16 short requests over four GPUs when one holds them at 30% full. The project measures how bad this is, prices it, and tests a fix.
 
 ## Why
 
@@ -136,6 +136,7 @@ Collected here so the detailed plans don't repeat the research.
   - Cost includes CPU and RAM.
   - Snapshots are primed first, and each start is labelled `create` or `restore`.
   - Modal proxy auth stays on.
+- **KV capacity, measured (Stage 2):** 18,944 tokens, 296 blocks of 64. vLLM may use 90% of the A10's 22.08 GiB, which is 19.87 GiB. Weights and runtime take 15.44 GiB, peak activations 1.19 GiB and CUDA graphs 0.54 GiB, which leaves 2.6 GiB for the cache. Without the activations and graphs it would be 4.4 GiB (about 32,000 tokens), near the ~29,000 planning estimate.
 - **Traps:**
   - vLLM's prefix cache makes repeated long prompts nearly free, so every prompt must be unique from its first token.
   - The public URL reaches an arbitrary container, so each container must push its own counters.

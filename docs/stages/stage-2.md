@@ -43,7 +43,7 @@ make smoke ─► client (laptop)                         Modal App "vllm-bench-
                ├─ streams /v1/completions                │   reads its log lines and times each phase
                │   records TTFT, ITL, tokens             ├─ thread: reads localhost:8000/metrics once a second
                └─ make runs: copies container records    ├─ Volume vllm-bench-hf  (weights, read-only)
-                  into results/stage-2/<run-id>/         └─ Volume vllm-bench-runs (/runs/<task-id>/startup.json,
+                  into results/runs/<task-id>/           └─ Volume vllm-bench-runs (/runs/<task-id>/startup.json,
                                                                                      metrics.jsonl)
 ```
 
@@ -63,7 +63,7 @@ make smoke ─► client (laptop)                         Modal App "vllm-bench-
 - `target_concurrency` is left unset in Stage 2. It is Stage 4's variable.
 - `max_containers=1` stays as a hard spending limit. Modal's Servers guide recommends leaving it out for a single container, because it blocks a replacement container during a redeploy. That doesn't affect us: `make smoke` always deploys while no container is running.
 - Proxy auth is on (the default).
-- `startup_timeout` defaults to 30 s, far too short for vLLM, so it is set to 20 minutes.
+- `startup_timeout` defaults to 30 s, far too short for vLLM. It starts at 20 minutes; PR 4 lowers it to 6 minutes, about twice the measured 169 s start.
 
 **vLLM**
 
@@ -82,19 +82,23 @@ vllm serve Qwen/Qwen3-8B --revision <pin> --served-model-name qwen3-8b
 - A Modal **proxy token**, sent as `Modal-Key` and `Modal-Secret` headers.
 - Stored only in `.env`, which is gitignored. It is never printed or committed.
 
-**Phases**, read from vLLM 0.35.0's own log lines (checked in the v0.35.0 source):
+**Phases**, read from vLLM 0.35.0's own log lines (as printed in PR 3's first start):
 
-| Phase | Ends at |
-|---|---|
-| Waiting for a container | Client's first request → our code starts in the container |
-| Imports, CUDA set-up, weight read | `Loading weights took %.2f seconds`, `Model loading took %s GiB memory and %.6f seconds` |
-| Compilation | `torch.compile took %.2f s in total` |
-| CUDA graph capture | `Graph capturing finished in %.0f secs` |
-| Engine set-up | `init engine (profile, create kv cache, warmup model) took %.2f s` |
-| HTTP server ready | `/health` on localhost returns 200 |
-| Modal routes traffic | The client's first 200 |
+| Phase | What happens | Ends at the line |
+|---|---|---|
+| (waiting for a container) | Modal finds a GPU and starts the container | our code starts (client's view only) |
+| `imports` | Python starts; vLLM's API server imports | `non-default args:` |
+| `engine_start` | Config read; engine process started | `Initializing a V1 LLM engine` |
+| `weights` | CUDA set up; weights read from the Volume | `Model loading took` |
+| `torch_compile` | torch.compile builds the model's kernels | `torch.compile took` |
+| `profile_run` | First test pass on the GPU | `flashinfer.jit: Building JIT module` |
+| `flashinfer_jit` | FlashInfer compiles its sampler with `nvcc` | `Available KV cache memory` |
+| `cuda_graphs` | CUDA graphs recorded | `Graph capturing finished` |
+| `kv_cache` | KV cache allocated; warm-up | `init engine (profile, create kv cache, warmup model) took` |
+| `http_server` | HTTP server starts listening | `Application startup complete.` |
+| (routing) | Modal sends traffic to the container | the client's first 200 (client's view only) |
 
-KV capacity comes from the line `KV cache size: %s tokens`.
+The container times each line as it arrives. A phase whose line never appears is listed as missing, and its time goes to the next phase, named `a+b`. KV capacity comes from the line `GPU KV cache size: %s tokens`.
 
 The laptop and the container keep separate clocks, both synced over the network. Differences should be tens of milliseconds, and the results say so.
 
@@ -105,7 +109,7 @@ The laptop and the container keep separate clocks, both synced over the network.
 | `make proxy-token` | Creates a proxy token once and writes it to `.env` without printing the secret | $0 |
 | `make deploy` | Deploys the server app. No container runs until a request arrives. | $0 |
 | `make ask` | Budget check, wait until ready, one completion | about $0.26 if it starts a container |
-| `make runs` | Copies container records from Volume `vllm-bench-runs` into `results/stage-2/` | $0 |
+| `make runs` | Copies container records from Volume `vllm-bench-runs` into `results/runs/` and prints each start-up | $0 |
 | `make probe N=4` | Budget check, then N warm concurrent streams, with TTFT and ITL saved | about $0.26 if it starts a container |
 | `make smoke` | Budget check, deploy, then the full Stage 2 check end to end | about $0.26 |
 
@@ -200,6 +204,7 @@ Every live PR ends with `make stop`, then `make ps` showing 0.
 - **Changes:**
   - `counters.py`: pure parsing of the Prometheus text format for the chosen series, tested with a `/metrics` snapshot captured from PR 3's server.
   - `server.py` runs a sampler thread that reads localhost once a second, commits every 10 s and commits a final time on exit.
+  - The start-up save moves off the log-copy thread too: in PR 4's live run its commit took about 4 s, holding back vLLM's log lines meanwhile.
 - **On Modal afterwards:** `metrics.jsonl` sits next to each `startup.json`.
 - **Spend:** about $0.26.
 - **Done when:**
@@ -271,7 +276,7 @@ Every live PR ends with `make stop`, then `make ps` showing 0.
 |---|---|
 | The vLLM 0.35.0 image fails to build or run on Modal (CUDA 13 base, FlashInfer) | Try the runtime image and match the CUDA minor version to torch's. If it still fails, stop and ask about pinning vLLM to the version in Modal's latest example (0.21.0), since that changes a project pin. |
 | Out of memory on the A10 at 0.90 and 8192 | Lower `--gpu-memory-utilization` to 0.85, then `--max-model-len` to 4096. Record the change. |
-| A cold start takes longer than expected | `startup_timeout` is 20 min, and the phase log shows where the time goes |
+| A cold start takes longer than expected | `startup_timeout` is 6 min, about twice the measured start, and the phase log shows where the time goes |
 | `MODAL_TASK_ID` is missing | The SDK reads it in `server_manager.py`, so it exists. Fall back to the hostname. |
 | Volume commits from a running Server | Commit on a timer and on exit. PR 5's live check confirms the file is complete after scale-down. |
 | A stray request starts a GPU | Auth is required, `max_containers=1`, the 60 s scale-down, and `make stop` at the end of every session |

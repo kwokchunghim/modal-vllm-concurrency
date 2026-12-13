@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 PROFILE := python-core
 PRE_COMMIT := uvx --from pre-commit==4.3.0 pre-commit
-.PHONY: help sync lock hooks format format-check lint typecheck test build quality-all check check-all test-integration github-protect setup pins ps stop rates cost spend manifest weights weights-verify proxy-token deploy ask
+.PHONY: help sync lock hooks format format-check lint typecheck test build quality-all check check-all test-integration github-protect setup pins ps stop rates cost spend manifest weights weights-verify proxy-token deploy ask runs
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "}; /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -77,6 +77,9 @@ deploy: ## Deploy the vLLM Server (no container runs, and nothing is billed, unt
 ask: ## Budget-check, wait for the Server (may start an A10), then send one prompt
 	uv run modal-vllm-concurrency approve boot
 	uv run modal-vllm-concurrency ask
+
+runs: ## Copy the Server containers' start-up records into results/runs/ and print each one
+	uv run modal-vllm-concurrency runs
 
 test-integration: ## Run CLI integration tests
 	uv run pytest tests/integration
