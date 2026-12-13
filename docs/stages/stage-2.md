@@ -110,7 +110,7 @@ The laptop and the container keep separate clocks, both synced over the network.
 | `make deploy` | Deploys the server app. No container runs until a request arrives. | $0 |
 | `make ask` | Budget check, wait until ready, one completion | about $0.26 if it starts a container |
 | `make runs` | Copies container records from Volume `vllm-bench-runs` into `results/runs/` and prints each start-up | $0 |
-| `make probe N=4` | Budget check, then N warm concurrent streams, with TTFT and ITL saved | about $0.26 if it starts a container |
+| `make probe N=4` | Budget check, then N concurrent streams per round (`N="1 4 16"` for several rounds), with TTFT and ITL saved | about $0.26 if it starts a container |
 | `make smoke` | Budget check, deploy, then the full Stage 2 check end to end | about $0.26 |
 
 Each target that can start a GPU container runs `approve` first. Deploying alone costs nothing while `min_containers=0`.
@@ -217,7 +217,7 @@ Every live PR ends with `make stop`, then `make ps` showing 0.
 
 ### PR 6 · `feat/streaming-client` — TTFT and ITL from the user's side
 - **Problem:** we know what the container does, not what a user sees.
-- **What's possible afterwards:** `make probe N=4` sends N concurrent streaming requests and writes `requests.jsonl`. Each line has send time, first-token time, every token's arrival time, token counts, status and error. It prints p50 and p95 TTFT and ITL.
+- **What's possible afterwards:** `make probe N=4` sends N concurrent streaming requests and writes `results/probes/<run-id>/requests.jsonl`. Each line has send time, first-token time, every token's arrival time, token counts, status and error. It prints p50 and p95 TTFT and ITL. `N="1 4 16"` runs one round after another in the same budget-checked session.
 - **Changes:**
   - `client.py`: an async streaming client using `httpx` (added in PR 3); prompts that start with a unique run and request ID; `ignore_eos` with a fixed `max_tokens`.
   - `latency.py`: pure TTFT, ITL and percentile maths.

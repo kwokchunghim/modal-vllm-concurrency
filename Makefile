@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 PROFILE := python-core
 PRE_COMMIT := uvx --from pre-commit==4.3.0 pre-commit
-.PHONY: help sync lock hooks format format-check lint typecheck test build quality-all check check-all test-integration github-protect setup pins ps stop rates cost spend manifest weights weights-verify proxy-token deploy ask runs
+.PHONY: help sync lock hooks format format-check lint typecheck test build quality-all check check-all test-integration github-protect setup pins ps stop rates cost spend manifest weights weights-verify proxy-token deploy ask runs probe
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "}; /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -80,6 +80,10 @@ ask: ## Budget-check, wait for the Server (may start an A10), then send one prom
 
 runs: ## Copy the Server containers' records into results/runs/; print start-up and counters
 	uv run modal-vllm-concurrency runs
+
+N ?= 4
+probe: ## Budget-check, then N streams at once per round (N=4, N="1 4 16"); may start an A10
+	uv run modal-vllm-concurrency probe --n $(N)
 
 test-integration: ## Run CLI integration tests
 	uv run pytest tests/integration

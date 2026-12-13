@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from importlib.metadata import version
+from pathlib import Path
 
 import httpx
 import modal
 
-from modal_vllm_concurrency import apps, client, pins, runs
+from modal_vllm_concurrency import apps, client, latency, pins, runs
 from modal_vllm_concurrency.cost import hourly_cost, storage_cost
 from modal_vllm_concurrency.counters import format_samples, load_samples
 from modal_vllm_concurrency.manifest import fetch_manifest, write_manifest
@@ -31,6 +33,7 @@ from modal_vllm_concurrency.spend import (
 
 # Qwen3-8B safetensors plus tokenizer: 16.4 GB = 15.3 GiB.
 MODEL_STORAGE_GIB = 15.3
+PROBES_DIR = Path("results/probes")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -49,7 +52,17 @@ def build_parser() -> argparse.ArgumentParser:
     ask_parser.add_argument("--prompt", default="Explain what a KV cache is in one sentence.")
     subcommands.add_parser("proxy-token", help="create the Server proxy token once; allow it")
     subcommands.add_parser("runs", help="copy container records home; print each container")
+    probe = subcommands.add_parser("probe", help="budget-check, then concurrent streams")
+    probe.add_argument("--n", type=positive_int, nargs="+", default=[4], help="requests per round")
+    probe.add_argument("--max-tokens", type=positive_int, default=128, help="tokens per request")
     return parser
+
+
+def positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be 1 or more, not {value}")
+    return value
 
 
 def pins_report() -> dict[str, str]:
@@ -120,6 +133,46 @@ def approve_run(key: str) -> LedgerEntry:
     return entry
 
 
+def approved_message(entry: LedgerEntry) -> str:
+    return f"approved {entry.run}: estimate ${entry.estimate_usd:.4f}, logged to the ledger"
+
+
+def run_probe(
+    rounds: list[int],
+    max_tokens: int,
+    results_dir: Path = PROBES_DIR,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> int:
+    """Budget-check, wait for the Server, then send each round's requests at once.
+
+    The budget check runs here, after the arguments are parsed, so a mistyped N records
+    nothing in the ledger. Every request is saved, failures included.
+    """
+    print(approved_message(approve_run("boot")))
+    url, headers = client.server_url(), auth_headers()
+    with httpx.Client(headers=headers, timeout=120) as http:
+        ready = client.wait_until_ready(http, url, deadline_s=pins.STARTUP_TIMEOUT_S + 120)
+    print(f"ready after {ready.seconds:.1f} s ({ready.polls} health checks)")
+    run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    path = results_dir / run_id / "requests.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    failed = 0
+    with path.open("w") as out:
+        for number, concurrency in enumerate(rounds, start=1):
+            prefix = f"{run_id}-r{number}-n{concurrency}"
+            records = asyncio.run(
+                client.probe_round(url, headers, prefix, concurrency, max_tokens, transport)
+            )
+            out.writelines(
+                json.dumps({"concurrency": concurrency, **record}) + "\n" for record in records
+            )
+            stats = latency.summary(records, max_tokens)
+            failed += stats["failed"]
+            print(latency.format_summary(concurrency, stats, max_tokens))
+    print(f"saved {path}")
+    return 1 if failed else 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = build_parser().parse_args(argv)
     if arguments.command == "pins":
@@ -151,8 +204,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(spend_report(read_ledger(), float(fetch_billed())))
         return 0
     if arguments.command == "approve":
-        entry = approve_run(arguments.run)
-        print(f"approved {entry.run}: estimate ${entry.estimate_usd:.4f}, logged to the ledger")
+        print(approved_message(approve_run(arguments.run)))
         return 0
     if arguments.command == "manifest":
         files = fetch_manifest()
@@ -190,6 +242,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             if metrics.exists():
                 print(format_samples(load_samples(metrics.read_text())))
         return 0
+    if arguments.command == "probe":
+        return run_probe(arguments.n, arguments.max_tokens)
     raise AssertionError(f"unhandled command: {arguments.command}")
 
 
