@@ -172,7 +172,41 @@ def test_summary_shows_the_result_phases_kv_and_latency() -> None:
     assert "| warm, N=4 | 4 | 4 | 0 | 531 / 656 | 36 / 38 |" in text
     assert "longest gap 1.0 s; peak running 16, waiting 0, KV cache 16.3%; missing: none." in text
     assert "Totals at the end: 709 prompt tokens, 2688 generated." in text
-    assert '"request_count": 5' in text
+    assert "- Requests: 5" in text
+
+
+def test_summary_lists_modals_numbers_in_a_few_lines_and_points_to_the_raw_file() -> None:
+    """From the Stage 2 smoke run's real `Server.stats()`, saved as modal_stats.json."""
+    modal_view = json.loads((Path(__file__).parent / "fixtures" / "modal_stats.json").read_text())
+
+    text = render_summary("RUN", [], 1.0, None, {}, [], modal_view)
+
+    section = text[text.index("## Modal's view") :]
+    assert "```" not in section
+    assert section.splitlines()[2:] == [
+        "From `Server.stats()` over the run; recorded, not checked. All of it: `modal_stats.json`.",
+        "",
+        "- Requests: 160 (by status: 200 × 6, 500 × 154)",
+        "- Containers: 1 started, 0 with errors",
+        "- Request latency 5xx (s): p50 5.226e-05, p90 6.358e-05, p99 8.567e-05 seconds",
+        "- Request latency 2xx (s): p50 4.776, p90 4.954, p99 4.955 seconds",
+        "- Startup time (s): p50 171.1, p90 171.1, p99 171.1 seconds",
+        "- GPU utilization (%): p50 0, p90 11.4, p99 100 percentage",
+        "- CPU usage (cores): p50 1.027, p90 2.03, p99 3.048 cores",
+        "- Memory usage (GiB): p50 3.089, p90 3.237, p99 4.181 GiB",
+        "- vllm (available) time_to_first_token: p50 0.09, p90 0.2125, p99 0.2463 seconds",
+        "- vllm (available) end_to_end_latency: p50 3.75, p90 4.75, p99 4.975 seconds",
+        "- vllm (available) cached_input_tokens_per_second 0, output_tokens_per_second 0, "
+        "input_tokens_per_second 0",
+    ]
+
+
+def test_summary_says_when_modals_numbers_are_missing() -> None:
+    failed = render_summary("RUN", [], 1.0, None, {}, [], {"error": "NotFoundError: no app"})
+    sparse = render_summary("RUN", [], 1.0, None, {}, [], {"request_count": 0, "inference": None})
+
+    assert "- Could not read Modal's stats: NotFoundError: no app" in failed
+    assert "- Requests: 0 (by status: none)" in sparse
 
 
 def test_summary_shows_a_question_mark_for_values_the_container_did_not_report() -> None:

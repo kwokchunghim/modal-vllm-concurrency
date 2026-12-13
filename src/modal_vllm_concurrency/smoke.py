@@ -160,6 +160,35 @@ def _cell(text: str) -> str:
     return " ".join(text.split()).replace("|", "\\|")
 
 
+def _modal_lines(modal_view: dict[str, Any]) -> list[str]:
+    """Modal's `Server.stats()` in a few lines, whatever metrics it names."""
+    if "error" in modal_view:
+        return [f"- Could not read Modal's stats: {modal_view['error']}"]
+
+    def distribution(label: str, stats: dict[str, Any]) -> str:
+        values = ", ".join(f"p{p['percentile']:g} {p['value']:.4g}" for p in stats["percentiles"])
+        return f"- {label}: {values} {stats['unit']}"
+
+    by_status = modal_view.get("request_count_by_status_code") or {}
+    statuses = ", ".join(f"{code} × {count}" for code, count in sorted(by_status.items()))
+    lines = [
+        f"- Requests: {modal_view.get('request_count', '?')} (by status: {statuses or 'none'})",
+        f"- Containers: {modal_view.get('container_started_count', '?')} started, "
+        f"{modal_view.get('container_error_count', '?')} with errors",
+    ]
+    for group in ("request_percentile_stats", "container_percentile_stats"):
+        lines += [distribution(label, stats) for label, stats in modal_view.get(group, {}).items()]
+    inference = modal_view.get("inference")
+    if inference:
+        engine = f"{inference['engine']} ({inference['status']})"
+        percentiles = inference.get("percentile_stats", {})
+        lines += [distribution(f"{engine} {label}", stats) for label, stats in percentiles.items()]
+        scalars = inference.get("scalar_stats", {})
+        if scalars:
+            lines.append(f"- {engine} " + ", ".join(f"{k} {v:.4g}" for k, v in scalars.items()))
+    return lines
+
+
 def render_summary(
     run_id: str,
     checks: list[Check],
@@ -227,11 +256,9 @@ def render_summary(
     lines += [
         "## Modal's view",
         "",
-        "From `Server.stats()` over the run (recorded, not checked):",
+        "From `Server.stats()` over the run; recorded, not checked. All of it: `modal_stats.json`.",
         "",
-        "```json",
-        json.dumps(modal_view, indent=2, default=str),
-        "```",
+        *_modal_lines(modal_view),
         "",
     ]
     return "\n".join(lines)
