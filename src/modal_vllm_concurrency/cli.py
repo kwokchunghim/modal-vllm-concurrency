@@ -10,10 +10,12 @@ from datetime import UTC, datetime
 from importlib.metadata import version
 
 import httpx
+import modal
 
-from modal_vllm_concurrency import apps, client, pins
+from modal_vllm_concurrency import apps, client, pins, runs
 from modal_vllm_concurrency.cost import hourly_cost, storage_cost
 from modal_vllm_concurrency.manifest import fetch_manifest, write_manifest
+from modal_vllm_concurrency.phases import format_record
 from modal_vllm_concurrency.planned_runs import GPU_CONTAINER, PHASE1_RUNS, planned_run
 from modal_vllm_concurrency.proxy_token import auth_headers, ensure_token
 from modal_vllm_concurrency.rates import Rates, load_rates, refresh_rates
@@ -45,6 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
     ask_parser = subcommands.add_parser("ask", help="wait for the Server, then send one prompt")
     ask_parser.add_argument("--prompt", default="Explain what a KV cache is in one sentence.")
     subcommands.add_parser("proxy-token", help="create the Server proxy token once; allow it")
+    subcommands.add_parser("runs", help="copy container records home; print each start-up")
     return parser
 
 
@@ -158,8 +161,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if arguments.command == "ask":
         url = client.server_url()
         with httpx.Client(headers=auth_headers(), timeout=120) as http:
+            first_check = datetime.now(UTC).isoformat(timespec="milliseconds")
             ready = client.wait_until_ready(http, url, deadline_s=pins.STARTUP_TIMEOUT_S + 120)
-            print(f"ready after {ready.seconds:.1f} s ({ready.polls} health checks)")
+            print(
+                f"ready after {ready.seconds:.1f} s "
+                f"({ready.polls} health checks, first at {first_check})"
+            )
             started = time.monotonic()
             answer = client.ask(http, url, arguments.prompt)
         print(f"answered in {time.monotonic() - started:.2f} s, usage {answer['usage']}")
@@ -169,6 +176,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         token_id, environment, created = ensure_token()
         state = "created and stored in .env (secret hidden)" if created else "already in .env"
         print(f"proxy token {pins.PROJECT_TAG!r} ({token_id}): {state}; allowed in {environment!r}")
+        return 0
+    if arguments.command == "runs":
+        copied = runs.download(modal.Volume.from_name(pins.RUNS_VOLUME))
+        print(
+            f"copied {len(copied)} file(s) from Volume {pins.RUNS_VOLUME!r} to {runs.RESULTS_DIR}/"
+        )
+        for record in runs.startup_records():
+            print()
+            print(format_record(record))
         return 0
     raise AssertionError(f"unhandled command: {arguments.command}")
 

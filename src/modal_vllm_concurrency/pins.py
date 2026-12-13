@@ -39,6 +39,11 @@ SERVED_MODEL_NAME: Final = "qwen3-8b"
 SERVER_PORT: Final = 8000
 MAX_MODEL_LEN: Final = 8192
 GPU_MEMORY_UTILIZATION: Final = 0.90
-# vLLM takes minutes to start; Modal's 30 s default would kill every start. Tighten once measured.
-STARTUP_TIMEOUT_S: Final = 20 * 60
+# Modal kills a container that is not listening on its port by then (default 30 s).
+# About twice the slowest measured start: 169 s from container start to vLLM listening.
+STARTUP_TIMEOUT_S: Final = 6 * 60
 MAX_CONTAINERS: Final = 1
+
+# Each Server container writes /<task id>/startup.json here; `make runs` copies them home.
+RUNS_VOLUME: Final = f"{APP_PREFIX}-runs"
+RUNS_DIR: Final = "/runs"
