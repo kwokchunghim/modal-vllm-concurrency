@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import urllib.error
@@ -100,9 +101,38 @@ def test_sample_writes_a_line_a_second_and_skips_seconds_vllm_does_not_answer() 
     sample(fetch, out, lambda: now[0], wait)
 
     rows = load_samples(out.getvalue())
-    assert [row["at"] for row in rows] == [iso(100.1), iso(101.1), iso(103.1)]
+    # Stamped when the read starts, so a slow read under load does not shift the time.
+    assert [row["at"] for row in rows] == [iso(100.0), iso(101.0), iso(103.0)]
     assert rows[0]["prompt_tokens_total"] == 11.0
     assert waits == [0.9, 0.9, 1.0, 0.9]  # keeps to whole seconds despite the read time
+
+
+def test_sample_carries_on_after_reads_that_fail_in_any_way() -> None:
+    now = [0.0]
+    answers: list[str | Exception] = [
+        SNAPSHOT,
+        http.client.IncompleteRead(b"vllm:num_req"),  # page cut off: not an OSError
+        http.client.BadStatusLine("garbled"),  # not an OSError either
+        'vllm:num_requests_running{engine="0"} not-a-number\n',
+        SNAPSHOT,
+    ]
+
+    def fetch() -> str:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def wait(seconds: float) -> bool:
+        now[0] += seconds
+        return not answers
+
+    out = io.StringIO()
+    sample(fetch, out, lambda: now[0], wait)
+
+    rows = load_samples(out.getvalue())
+    assert [row["at"] for row in rows] == [iso(0.0), iso(4.0)]
+    assert gaps(rows) == [(iso(0.0), 4.0)]  # the failures show up as a gap
 
 
 def rows_at(*seconds: float) -> list[dict[str, Any]]:

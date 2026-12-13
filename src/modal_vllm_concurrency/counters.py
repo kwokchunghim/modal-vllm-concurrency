@@ -53,16 +53,19 @@ def sample(
 ) -> None:
     """Append one line of counters per period until `wait` reports a stop.
 
-    When vLLM does not answer, no line is written, so the hole shows up as a gap.
+    A read that fails in any way (no answer, a page cut off, a value that is not a number)
+    writes no line, so it shows up as a gap, and sampling carries on. Each line is stamped
+    when its read started, so a slow read under load does not shift its time.
     """
     next_at = clock()
     while True:
+        at = clock()
         try:
-            text = fetch()
-        except OSError:
-            text = None
-        if text is not None:
-            out.write(json.dumps({"at": iso(clock()), **read_counters(text)}) + "\n")
+            counters: dict[str, float | None] | None = read_counters(fetch())
+        except Exception:  # an unexpected error must not end the sampling for good
+            counters = None
+        if counters is not None:
+            out.write(json.dumps({"at": iso(at), **counters}) + "\n")
             out.flush()
         next_at += period_s
         if wait(max(0.0, next_at - clock())):
