@@ -176,3 +176,32 @@ def test_prompts_are_unique_and_start_with_their_request_id() -> None:
         prompt.startswith(f"[{request_id}]")
         for prompt, request_id in zip(prompts, ids, strict=True)
     )
+
+
+ONE_TOKEN = {"choices": [{"index": 0, "text": "Once"}], "usage": None}
+
+
+def test_a_line_that_is_not_json_is_recorded_not_raised() -> None:
+    record = _stream(httpx.Response(200, content=_sse(ONE_TOKEN) + b'data: {"choi'), [])
+
+    assert record["status"] == 200
+    assert record["error"].startswith("JSONDecodeError: ")
+    assert record["token_offsets_s"] == [0.2]
+
+
+def test_an_error_vllm_sends_mid_stream_is_recorded_with_its_message() -> None:
+    body = _sse(ONE_TOKEN, {"error": {"message": "EngineCore died", "code": 500}}, "[DONE]")
+
+    record = _stream(httpx.Response(200, content=body), [])
+
+    assert (record["status"], record["error"]) == (
+        200,
+        "error from vLLM mid-stream: EngineCore died",
+    )
+    assert (record["token_offsets_s"], record["usage"]) == ([0.2], None)
+
+
+def test_a_stream_that_ends_without_done_is_recorded_as_an_error() -> None:
+    record = _stream(httpx.Response(200, content=_sse(ONE_TOKEN)), [])
+
+    assert (record["status"], record["error"]) == (200, "stream ended without [DONE]")

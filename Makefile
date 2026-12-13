@@ -83,7 +83,6 @@ runs: ## Copy the Server containers' records into results/runs/; print start-up 
 
 N ?= 4
 probe: ## Budget-check, then N streams at once per round (N=4, N="1 4 16"); may start an A10
-	uv run modal-vllm-concurrency approve boot
 	uv run modal-vllm-concurrency probe --n $(N)
 
 test-integration: ## Run CLI integration tests

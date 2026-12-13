@@ -99,7 +99,9 @@ async def stream_one(
 ) -> dict[str, Any]:
     """Stream one completion, noting when each chunk of tokens arrived after sending.
 
-    A failed request comes back with its status and error, never raised and never dropped.
+    A failed request comes back with its status and error, never raised and never dropped:
+    a refusal, a dropped connection, a line that is not JSON, an error vLLM sends
+    mid-stream (the status is already 200 by then), or a stream that ends early.
     """
     body = {
         "model": pins.SERVED_MODEL_NAME,
@@ -125,29 +127,49 @@ async def stream_one(
             if response.status_code != 200:
                 record["error"] = (await response.aread()).decode(errors="replace")[:300]
                 return record
+            done = False
             async for line in response.aiter_lines():
-                if not line.startswith("data: ") or line == "data: [DONE]":
+                if not line.startswith("data: "):
+                    continue
+                if line == "data: [DONE]":
+                    done = True
                     continue
                 chunk = json.loads(line.removeprefix("data: "))
+                if chunk.get("error"):
+                    detail = chunk["error"]
+                    message = detail.get("message", detail) if isinstance(detail, dict) else detail
+                    record["error"] = f"error from vLLM mid-stream: {message}"
                 if chunk.get("choices"):
                     record["token_offsets_s"].append(round(clock() - started, 6))
                 if chunk.get("usage"):
                     record["usage"] = chunk["usage"]  # only the final chunk carries it
-    except httpx.HTTPError as error:
+            if not done and record["error"] is None:
+                record["error"] = "stream ended without [DONE]"
+    except (httpx.HTTPError, ValueError) as error:  # ValueError: a data line that is not JSON
         record["error"] = f"{type(error).__name__}: {error}"
     return record
 
 
 async def probe_round(
-    url: str, headers: dict[str, str], run_id: str, concurrency: int, max_tokens: int
+    url: str,
+    headers: dict[str, str],
+    id_prefix: str,
+    concurrency: int,
+    max_tokens: int,
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> list[dict[str, Any]]:
-    """Send `concurrency` streaming requests at once; return one record per request."""
+    """Send `concurrency` streaming requests at once; return one record per request.
+
+    Request IDs are `<id_prefix>-<index>`, so the prefix must be unique per round.
+    """
     limits = httpx.Limits(max_connections=concurrency)
-    async with httpx.AsyncClient(headers=headers, timeout=120, limits=limits) as http:
+    async with httpx.AsyncClient(
+        headers=headers, timeout=120, limits=limits, transport=transport
+    ) as http:
         return list(
             await asyncio.gather(
                 *(
-                    stream_one(http, url, f"{run_id}-n{concurrency}-{index:02d}", max_tokens)
+                    stream_one(http, url, f"{id_prefix}-{index:02d}", max_tokens)
                     for index in range(concurrency)
                 )
             )

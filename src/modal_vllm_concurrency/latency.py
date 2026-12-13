@@ -31,9 +31,13 @@ def percentile(values: list[float], share: float) -> float | None:
 
 
 def completed(record: dict[str, Any], max_tokens: int) -> bool:
-    """Finished with status 200 and exactly the requested number of output tokens."""
+    """Finished with status 200, no error and exactly the requested number of output tokens."""
     usage = record["usage"] or {}
-    return bool(record["status"] == 200 and usage.get("completion_tokens") == max_tokens)
+    return bool(
+        record["status"] == 200
+        and record.get("error") is None
+        and usage.get("completion_tokens") == max_tokens
+    )
 
 
 def summary(records: list[dict[str, Any]], max_tokens: int) -> dict[str, Any]:

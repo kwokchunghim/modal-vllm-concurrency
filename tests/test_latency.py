@@ -39,6 +39,7 @@ def test_completed_needs_status_200_and_exactly_max_tokens() -> None:
     assert completed(record([0.1, 0.2, 0.3]), max_tokens=3)
     assert not completed(record([0.1, 0.2], tokens=2), max_tokens=3)
     assert not completed(record([], status=503), max_tokens=3)
+    assert not completed(record([0.1, 0.2, 0.3]) | {"error": "stream ended without [DONE]"}, 3)
 
 
 def test_summary_counts_failures_and_pools_gaps_across_requests() -> None:
