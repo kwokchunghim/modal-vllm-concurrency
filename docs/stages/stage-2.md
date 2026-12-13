@@ -200,15 +200,15 @@ Every live PR ends with `make stop`, then `make ps` showing 0.
 
 ### PR 5 · `feat/container-counters` — vLLM's counters, once a second, per container
 - **Problem:** with several containers behind one URL, polling `/metrics` from outside reaches a random container. Stage 4 needs each container's cache fill and queue on one timeline.
-- **What's possible afterwards:** every container appends a line per second to `metrics.jsonl`. Each line has a timestamp, `vllm:kv_cache_usage_perc`, `num_requests_running`, `num_requests_waiting`, `num_preemptions` and token counts.
+- **What's possible afterwards:** every container appends a line per second to `metrics.jsonl`. Each line has a timestamp, `vllm:kv_cache_usage_perc`, `num_requests_running`, `num_requests_waiting`, the requests waiting for KV cache room (`num_requests_waiting_by_reason{reason="capacity"}`), `num_preemptions` and token counts. `make runs` prints one summary line per container: samples, longest gap, peaks.
 - **Changes:**
   - `counters.py`: pure parsing of the Prometheus text format for the chosen series, tested with a `/metrics` snapshot captured from PR 3's server.
-  - `server.py` runs a sampler thread that reads localhost once a second, commits every 10 s and commits a final time on exit.
-  - The start-up save moves off the log-copy thread too: in PR 4's live run its commit took about 4 s, holding back vLLM's log lines meanwhile.
+  - `server.py` runs a sampler thread that reads localhost once a second. A separate thread commits every 10 s, because a commit takes seconds and would leave a gap in the samples. A final commit runs on exit.
+  - The start-up save moves to that commit thread too: in PR 4's live run its commit took about 4 s on the log-copy thread, holding back vLLM's log lines meanwhile.
 - **On Modal afterwards:** `metrics.jsonl` sits next to each `startup.json`.
 - **Spend:** about $0.26.
 - **Done when:**
-  - during `make ask` and a few warm requests, the counters show `num_requests_running` ≥ 1 and cache use above 0;
+  - during `make ask`'s request, the counters show `num_requests_running` ≥ 1 and cache use above 0 (warm concurrent requests are PR 6's check, where the counters must reach N);
   - no gap between samples is longer than 2 s;
   - the file is complete after the container scales down, because of the final commit on exit.
 - **Test plan:**
@@ -227,7 +227,8 @@ Every live PR ends with `make stop`, then `make ps` showing 0.
   - with N=4, all 4 finish with exactly `max_tokens` output tokens;
   - warm TTFT is under 1 s;
   - single-stream ITL is 20–50 ms, a sanity range: an A10 reading 16.4 GB of weights per step at about 600 GB/s gives roughly 27 ms;
-  - prompt tokens match the usage the server reports.
+  - prompt tokens match the usage the server reports;
+  - the container's counters show `num_requests_running` reaching 4.
 - **Test plan:**
   - Unit: TTFT, ITL and percentiles from fixed timestamps; usage taken from the final chunk; a failed request is recorded with its status, never dropped; prompts are unique across N.
   - Live: the checks above.
