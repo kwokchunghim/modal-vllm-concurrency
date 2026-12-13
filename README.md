@@ -27,17 +27,17 @@ From the committed smoke run, [`results/stage-2/20261213T173729Z/`](results/stag
 | Start from zero | **171.6 s** from the client's first health check to ready, 165.0 s of it inside the container. The single biggest phase is building FlashInfer's kernels: 75.8 s (46%). Stage 3 targets it. |
 | KV cache capacity | **18,944 tokens**, about 35% below the planning estimate. Activations and CUDA graphs take 1.7 GiB, leaving 2.6 GiB for the cache ([memory breakdown](docs/plan.md#reference-for-the-stage-plans)). About 5 long requests (3,000 in + 300 out) fill it. |
 | Time between tokens (ITL p50) | 33 ms for one stream, 36 ms with 4 at once |
-| Time to first token (TTFT) | 471 ms for one request and 576 ms (p50) with 4 at once, measured at the client over the internet. Inside vLLM it is about 83 ms (p50, from Modal's stats), so most of it is network and Modal's proxy. |
+| Time to first token (TTFT) | 471 ms for one request and 576 ms (p50) with 4 at once, measured at the client over the internet. Inside vLLM every first token came within 100 ms (from Modal's stats, which only place each request in a histogram bucket), so most of the client's figure is network and Modal's proxy. |
 | Counters | 75 samples one second apart with no gaps. They saw 4 requests running at once, and the final token totals (175 prompt, 640 generated) equal the client's. |
 | Scale to zero | Back to 0 containers after the 60 s idle window |
 
-Two smoke runs an hour apart agreed within about 2 s on every start-up phase and exactly on KV capacity ([comparison](https://github.com/kwokchunghim/modal-vllm-concurrency/pull/22)).
+Two smoke runs an hour apart agreed within 2 s on every start-up phase and exactly on KV capacity ([the earlier run](https://github.com/kwokchunghim/modal-vllm-concurrency/blob/4c70d62/results/stage-2/20261213T163650Z/summary.md), kept in git history).
 
 **Two things about Modal's own stats** (`Server.stats()`, saved with each run):
 - Its request count includes health checks. It counted 159 requests, 153 of them failures: the health checks made while the container was starting.
 - Its vLLM percentiles are interpolated within vLLM's histogram buckets. For example, the 3.75 s end-to-end median is just the midpoint of the 2.5–5 s bucket. Latency figures here come from the client's per-request records instead.
 
-**Spend so far** (13 Dec 2026): $1.60 estimated in the ledger, $0.54 billed by Modal, against a $25 cap for Stages 1–5.
+**Spend so far** (13 Dec 2026, 18:00 UTC): $1.60 estimated in the ledger and $0.63 billed by Modal, against a $25 cap for Stages 1–5. Modal's bill runs about an hour behind.
 
 ## How it works
 
@@ -47,12 +47,12 @@ laptop: make smoke / probe / ask                 Modal
   · polls /health until ready                      vLLM 0.35.0 serving Qwen3-8B
   · streams /v1/completions                        · times its own start-up from vLLM's log  → startup.json
   · records every token's arrival                  · reads vLLM's /metrics once a second     → metrics.jsonl
-                                                   ├─ Volume vllm-bench-hf    model weights, read-only, internet off
+                                                   ├─ Volume vllm-bench-hf    model weights, read-only
   make runs / smoke ◄── copies the records ─────── └─ Volume vllm-bench-runs  one folder per container
 ```
 
-- **The Server starts from zero** on the first request and stops after 60 s idle. `max_containers` is 1 until Stage 4, as a spending limit.
-- **Requests use `/v1/completions` with streaming.** Each prompt starts with a unique ID so vLLM's prefix cache can't reuse another request's work. Each asks for a fixed number of tokens, ignoring end-of-text.
+- **The Server starts from zero** on the first request and scales back to zero after 60 s idle. `max_containers` is 1 until Stage 4, as a spending limit. vLLM loads the model from the Volume with Hugging Face downloads switched off.
+- **`make probe` and `make smoke` stream from `/v1/completions`.** Each prompt starts with a unique ID so vLLM's prefix cache can't reuse another request's work, and each asks for a fixed number of tokens, ignoring end-of-text. `make ask` sends one ordinary prompt without streaming.
 
 ## Reproduce it
 
@@ -62,7 +62,7 @@ You need [uv](https://docs.astral.sh/uv/) and a Modal account logged in on this 
 make setup           # install, add git hooks, check pinned versions and the Modal login
 make proxy-token     # once: a token for calling the authenticated Server, written to .env (never committed)
 make weights         # once: copy Qwen3-8B into a Modal Volume on a CPU, about $0.01
-make weights-verify  # read every model file from the Volume with internet off, about $0.002
+make weights-verify  # check every model file loads from the Volume with Hugging Face downloads off, about $0.002
 make smoke           # the whole Stage 2 check end to end, about $0.26; stops the app afterwards
 make ps              # confirm no project app is running
 ```
@@ -77,7 +77,7 @@ The costs are planned upper bounds; real runs have billed well under them. The m
 | Measure | `make probe N="1 4 16"` sends rounds of requests at once and reports TTFT and ITL; `make runs` copies each container's records and prints them; `make smoke` runs the full check |
 | Stop | `make ps` lists this project's apps; `make stop` stops them and confirms none remain |
 
-`make help` lists every target.
+`make ask` and `make probe` need the Server deployed. `make smoke` stops the app when it finishes, so run `make deploy` again first. `make help` lists every target.
 
 ## Results files
 
