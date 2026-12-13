@@ -64,7 +64,7 @@ weights: ## Budget-check, then copy the pinned model into the Modal Volume (CPU 
 	uv run modal-vllm-concurrency approve weights-download
 	uv run modal run -m modal_vllm_concurrency.weights::download_main
 
-weights-verify: ## Budget-check, then check the Volume's model files with internet off
+weights-verify: ## Budget-check, then check the Volume's model files with Hugging Face downloads off
 	uv run modal-vllm-concurrency approve weights-verify
 	uv run modal run -m modal_vllm_concurrency.weights::verify_main
 

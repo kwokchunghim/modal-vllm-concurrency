@@ -114,7 +114,7 @@ If time runs short, cut in this order: the generation-speed check, then the `eag
 
 | Stage | Check |
 |---|---|
-| 1 | Offline tests pass; `make weights-verify` reads every model file from the Volume with internet access off |
+| 1 | Offline tests pass; `make weights-verify` reads every model file from the Volume with Hugging Face downloads switched off |
 | 2 | Automated smoke test: cold request, warm streams, counters present, container count back to 0 |
 | 3 | The results table regenerates from raw files with one command |
 | 4 | Requests sent = completed + failed; no gaps in counters; queueing visible in the long overload |

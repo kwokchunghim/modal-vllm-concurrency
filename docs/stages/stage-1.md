@@ -53,7 +53,7 @@ local machine ── make weights ──► Modal App "vllm-bench-weights"
 | `configs/rates.json` | Snapshot of Modal's live prices from `modal billing rates --json`, committed so the reason a cost estimate changed is visible in git. `make rates` refreshes it. |
 | `src/modal_vllm_concurrency/cost.py` | Pure arithmetic: resources × seconds × rates. Seconds include idle time before shutdown (`scaledown_window`) for each container. No file or network access, so it is easy to test. |
 | `src/modal_vllm_concurrency/spend.py` | The guard and the ledger. Checks a run's estimate against both caps and appends a line to `results/spend_ledger.jsonl`. Fetches Modal's actual bill for apps tagged `project=vllm-bench`. |
-| `src/modal_vllm_concurrency/weights.py` | The Modal App. `download()` fetches the pinned revision into the Volume and skips files already there, so re-running is safe. `verify()` opens the Volume in a fresh container with internet access off, and checks every file is present at the size Hugging Face reports. |
+| `src/modal_vllm_concurrency/weights.py` | The Modal App. `download()` fetches the pinned revision into the Volume and skips files already there, so re-running is safe. `verify()` opens the Volume in a fresh container with Hugging Face downloads switched off (`HF_HUB_OFFLINE=1`), and checks every file is present at the size Hugging Face reports. |
 | `src/modal_vllm_concurrency/cli.py` (rewritten) | `cost` prints rates and stage estimates; `spend` prints the ledger next to Modal's bill. Replaces `diagnostics`. |
 | `Makefile` (edited) | New targets below; the template's quality targets are kept |
 | `AGENTS.md` (edited) | Swaps the template's generic "provider-neutral model client" rule for spend rules: estimate before any run, tag every app, stop everything at the end of a session |
@@ -107,7 +107,7 @@ Stage 1 is done when **all** of these are true:
 1. `make check-all` passes: formatting, lint, strict type checks, unit tests, build, integration tests.
 2. `make cost` prints, from the committed snapshot, an A10 + 4 cores + 32 GiB rate of **$1.4352/h**, plus an estimate per later run.
 3. `make weights` finishes. A second run is a no-op that reports every file already present.
-4. `make weights-verify` passes in a container with internet access off: all 5 weight shards plus the config and tokenizer files are present at the exact sizes Hugging Face lists (16.4 GB total).
+4. `make weights-verify` passes in a container with Hugging Face downloads switched off (`HF_HUB_OFFLINE=1`): all 5 weight shards plus the config and tokenizer files are present at the exact sizes Hugging Face lists (16.4 GB total).
 5. The files live on the Volume, not in one container: `make weights-verify` reads them from a fresh container that did not download them.
 6. The ledger has an entry for each Stage 1 run. `make spend` shows Modal's billed amount for the project tag, within $0.05 of the ledger (allowing for billing delay).
 7. `make ps` shows nothing running.
