@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from importlib.metadata import version
+from pathlib import Path
 
 import httpx
 import modal
 
-from modal_vllm_concurrency import apps, client, pins, runs
+from modal_vllm_concurrency import apps, client, latency, pins, runs
 from modal_vllm_concurrency.cost import hourly_cost, storage_cost
 from modal_vllm_concurrency.counters import format_samples, load_samples
 from modal_vllm_concurrency.manifest import fetch_manifest, write_manifest
@@ -31,6 +33,7 @@ from modal_vllm_concurrency.spend import (
 
 # Qwen3-8B safetensors plus tokenizer: 16.4 GB = 15.3 GiB.
 MODEL_STORAGE_GIB = 15.3
+PROBES_DIR = Path("results/probes")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -49,6 +52,9 @@ def build_parser() -> argparse.ArgumentParser:
     ask_parser.add_argument("--prompt", default="Explain what a KV cache is in one sentence.")
     subcommands.add_parser("proxy-token", help="create the Server proxy token once; allow it")
     subcommands.add_parser("runs", help="copy container records home; print each container")
+    probe = subcommands.add_parser("probe", help="wait for the Server, then concurrent streams")
+    probe.add_argument("--n", type=int, nargs="+", default=[4], help="requests at once, per round")
+    probe.add_argument("--max-tokens", type=int, default=128, help="output tokens per request")
     return parser
 
 
@@ -118,6 +124,29 @@ def approve_run(key: str) -> LedgerEntry:
     )
     append_entry(entry)
     return entry
+
+
+def run_probe(rounds: list[int], max_tokens: int) -> int:
+    """Wait for the Server, then send each round's requests at once; save every request."""
+    url, headers = client.server_url(), auth_headers()
+    with httpx.Client(headers=headers, timeout=120) as http:
+        ready = client.wait_until_ready(http, url, deadline_s=pins.STARTUP_TIMEOUT_S + 120)
+    print(f"ready after {ready.seconds:.1f} s ({ready.polls} health checks)")
+    run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    path = PROBES_DIR / run_id / "requests.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    failed = 0
+    with path.open("w") as out:
+        for concurrency in rounds:
+            records = asyncio.run(client.probe_round(url, headers, run_id, concurrency, max_tokens))
+            out.writelines(
+                json.dumps({"concurrency": concurrency, **record}) + "\n" for record in records
+            )
+            stats = latency.summary(records, max_tokens)
+            failed += stats["failed"]
+            print(latency.format_summary(concurrency, stats, max_tokens))
+    print(f"saved {path}")
+    return 1 if failed else 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -190,6 +219,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             if metrics.exists():
                 print(format_samples(load_samples(metrics.read_text())))
         return 0
+    if arguments.command == "probe":
+        return run_probe(arguments.n, arguments.max_tokens)
     raise AssertionError(f"unhandled command: {arguments.command}")
 
 
