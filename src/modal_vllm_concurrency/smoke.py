@@ -201,8 +201,9 @@ def render_summary(
     ]
     if samples:
         last = samples[-1]
+        counters = format_samples(samples).strip().removeprefix("counters: ")
         lines += [
-            format_samples(samples).strip().removeprefix("counters: ").capitalize() + ".",
+            counters[0].upper() + counters[1:] + ".",
             f"Totals at the end: {last['prompt_tokens_total']:g} prompt tokens, "
             f"{last['generation_tokens_total']:g} generated.",
             "",

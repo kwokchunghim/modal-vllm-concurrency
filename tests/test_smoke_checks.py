@@ -125,6 +125,7 @@ def test_summary_shows_the_result_phases_kv_and_latency() -> None:
     assert "| **container total** | **170.0** |" in text
     assert "KV cache capacity: **18,944 tokens**." in text
     assert "| warm, N=4 | 4 | 4 | 0 | 531 / 656 | 36 / 38 |" in text
+    assert "longest gap 1.0 s; peak running 16, waiting 0, KV cache 16.3%; missing: none." in text
     assert "Totals at the end: 709 prompt tokens, 2688 generated." in text
     assert '"request_count": 5' in text
 
