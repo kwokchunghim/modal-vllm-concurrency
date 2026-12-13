@@ -12,7 +12,7 @@ from modal_vllm_concurrency import apps, pins
 from modal_vllm_concurrency.cost import hourly_cost, storage_cost
 from modal_vllm_concurrency.manifest import fetch_manifest, write_manifest
 from modal_vllm_concurrency.planned_runs import GPU_CONTAINER, PHASE1_RUNS, planned_run
-from modal_vllm_concurrency.proxy_token import create_token
+from modal_vllm_concurrency.proxy_token import ensure_token
 from modal_vllm_concurrency.rates import Rates, load_rates, refresh_rates
 from modal_vllm_concurrency.spend import (
     LedgerEntry,
@@ -39,7 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
     approve = subcommands.add_parser("approve", help="budget-check a planned run and log it")
     approve.add_argument("run", help="planned run key, e.g. weights-download")
     subcommands.add_parser("manifest", help="refresh configs/model_manifest.json from Hugging Face")
-    subcommands.add_parser("proxy-token", help="create the Server proxy token; store it in .env")
+    subcommands.add_parser("proxy-token", help="create the Server proxy token once; allow it")
     return parser
 
 
@@ -151,8 +151,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"wrote configs/model_manifest.json ({len(files)} files)")
         return 0
     if arguments.command == "proxy-token":
-        token_id = create_token()
-        print(f"created token {pins.PROJECT_TAG!r} ({token_id}); stored in .env, secret hidden")
+        token_id, environment, created = ensure_token()
+        state = "created and stored in .env (secret hidden)" if created else "already in .env"
+        print(f"proxy token {pins.PROJECT_TAG!r} ({token_id}): {state}; allowed in {environment!r}")
         return 0
     raise AssertionError(f"unhandled command: {arguments.command}")
 

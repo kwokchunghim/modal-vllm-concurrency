@@ -68,7 +68,7 @@ weights-verify: ## Budget-check, then check the Volume's model files with intern
 	uv run modal-vllm-concurrency approve weights-verify
 	uv run modal run -m modal_vllm_concurrency.weights::verify_main
 
-proxy-token: ## Create the proxy token for calling this project's Servers, once (stored in .env)
+proxy-token: ## Create the Servers' proxy token once (.env); allow it in the deploy environment
 	uv run modal-vllm-concurrency proxy-token
 
 test-integration: ## Run CLI integration tests

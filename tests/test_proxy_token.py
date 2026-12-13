@@ -10,7 +10,7 @@ import pytest
 from modal_vllm_concurrency.proxy_token import (
     MissingTokenError,
     auth_headers,
-    create_token,
+    ensure_token,
     read_env_file,
     store_token,
 )
@@ -78,35 +78,77 @@ def test_store_refuses_to_overwrite_a_stored_token(tmp_path: Path) -> None:
     assert env.read_text() == STORED
 
 
-def _fake_workspace(monkeypatch: pytest.MonkeyPatch, created: list[str]) -> None:
-    def create(*, name: str) -> Any:
-        created.append(name)
+class FakeTokens:
+    def __init__(self, allowed: set[str]) -> None:
+        self.allowed = allowed
+        self.created: list[str] = []
+        self.allow_calls: list[tuple[str, str]] = []
+
+    def create(self, *, name: str) -> Any:
+        self.created.append(name)
         return SimpleNamespace(token_id="wk-new", token_secret="ws-new")
 
-    workspace = SimpleNamespace(proxy_tokens=SimpleNamespace(create=create))
+    def list(self, environment_name: str | None = None) -> list[Any]:
+        return [SimpleNamespace(token_id=token_id) for token_id in self.allowed]
+
+    def allow(self, token_id: str, environment_name: str) -> None:
+        self.allow_calls.append((token_id, environment_name))
+        self.allowed.add(token_id)
+
+
+def _fake_workspace(
+    monkeypatch: pytest.MonkeyPatch, allowed: set[str], profile_environment: str | None = None
+) -> FakeTokens:
+    tokens = FakeTokens(allowed)
+    settings = SimpleNamespace(list=lambda: SimpleNamespace(default_environment="main"))
+    workspace = SimpleNamespace(proxy_tokens=tokens, settings=settings)
     monkeypatch.setattr("modal.Workspace.from_context", lambda: workspace)
+    monkeypatch.setattr("modal.config.config.get", lambda *_args, **_kwargs: profile_environment)
+    return tokens
 
 
-def test_create_names_the_token_after_the_project_and_stores_it(
+def test_fresh_setup_creates_stores_and_allows_the_token_in_the_deploy_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    created: list[str] = []
-    _fake_workspace(monkeypatch, created)
+    tokens = _fake_workspace(monkeypatch, allowed=set())
     env = tmp_path / ".env"
 
-    assert create_token(env) == "wk-new"
-    assert created == ["vllm-bench"]
+    assert ensure_token(env) == ("wk-new", "main", True)
+    assert tokens.created == ["vllm-bench"]
+    assert tokens.allow_calls == [("wk-new", "main")]
     assert auth_headers(env, environ={}) == {"Modal-Key": "wk-new", "Modal-Secret": "ws-new"}
 
 
-def test_create_refuses_before_making_a_token_when_one_is_stored(
+def test_rerun_creates_nothing_and_allows_the_stored_token(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    created: list[str] = []
-    _fake_workspace(monkeypatch, created)
+    tokens = _fake_workspace(monkeypatch, allowed=set())
     env = tmp_path / ".env"
     env.write_text(STORED)
 
-    with pytest.raises(FileExistsError):
-        create_token(env)
-    assert created == []
+    assert ensure_token(env) == ("wk-abc", "main", False)
+    assert tokens.created == []
+    assert tokens.allow_calls == [("wk-abc", "main")]
+    assert env.read_text() == STORED
+
+
+def test_rerun_with_an_allowed_token_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tokens = _fake_workspace(monkeypatch, allowed={"wk-abc"})
+    env = tmp_path / ".env"
+    env.write_text(STORED)
+
+    assert ensure_token(env) == ("wk-abc", "main", False)
+    assert tokens.created == []
+    assert tokens.allow_calls == []
+
+
+def test_the_profiles_environment_wins_over_the_workspace_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tokens = _fake_workspace(monkeypatch, allowed=set(), profile_environment="dev")
+
+    ensure_token(tmp_path / ".env")
+
+    assert tokens.allow_calls == [("wk-new", "dev")]

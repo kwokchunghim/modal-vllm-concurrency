@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from modal_vllm_concurrency import pins
 
@@ -52,14 +53,35 @@ def store_token(token_id: str, token_secret: str, path: Path = ENV_PATH) -> None
     path.chmod(0o600)
 
 
-def create_token(path: Path = ENV_PATH) -> str:
-    """Create a workspace proxy token named after the project, store it, and return its ID."""
+def ensure_token(path: Path = ENV_PATH) -> tuple[str, str, bool]:
+    """Make sure `.env` holds a proxy token allowed in the environment Servers deploy to.
+
+    Creates and stores a token named after the project only if `.env` has none, so re-running
+    never makes a second one. Returns (token ID, environment, whether a token was created).
+    """
     import modal
 
-    _refuse_if_stored(path)  # before creating, so a refusal never leaves an unused token behind
-    token = modal.Workspace.from_context().proxy_tokens.create(name=pins.PROJECT_TAG)
-    store_token(token.token_id, token.token_secret, path)
-    return str(token.token_id)
+    workspace = modal.Workspace.from_context()
+    stored_id = read_env_file(path).get(ID_VAR, "")
+    created = not stored_id
+    if created:
+        token = workspace.proxy_tokens.create(name=pins.PROJECT_TAG)
+        store_token(token.token_id, token.token_secret, path)  # stored before anything can fail
+        stored_id = str(token.token_id)
+    environment = _deploy_environment(workspace)
+    allowed = {t.token_id for t in workspace.proxy_tokens.list(environment_name=environment)}
+    if stored_id not in allowed:
+        # On workspaces with role-based access control, a token works only in the
+        # environments it is allowed in; elsewhere its requests get 403.
+        workspace.proxy_tokens.allow(stored_id, environment)
+    return stored_id, environment, created
+
+
+def _deploy_environment(workspace: Any) -> str:
+    """Where `modal deploy` puts apps: the profile's environment, else the workspace default."""
+    from modal.config import config
+
+    return str(config.get("environment") or workspace.settings.list().default_environment)
 
 
 def _refuse_if_stored(path: Path) -> None:
