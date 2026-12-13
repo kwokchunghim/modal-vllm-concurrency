@@ -1,0 +1,55 @@
+{
+  "task_id": "ta-01M9R7PC957GW38EBX50D9H7TR",
+  "started_at": "2026-12-13T17:37:35.663+00:00",
+  "ready_at": "2026-12-13T17:40:20.648+00:00",
+  "total_s": 164.985,
+  "phases": [
+    {
+      "name": "imports",
+      "seconds": 12.839,
+      "ended_at": "2026-12-13T17:37:48.502+00:00"
+    },
+    {
+      "name": "engine_start",
+      "seconds": 24.407,
+      "ended_at": "2026-12-13T17:38:12.908+00:00"
+    },
+    {
+      "name": "weights",
+      "seconds": 9.616,
+      "ended_at": "2026-12-13T17:38:22.525+00:00"
+    },
+    {
+      "name": "torch_compile",
+      "seconds": 20.512,
+      "ended_at": "2026-12-13T17:38:43.037+00:00"
+    },
+    {
+      "name": "profile_run",
+      "seconds": 1.945,
+      "ended_at": "2026-12-13T17:38:44.982+00:00"
+    },
+    {
+      "name": "flashinfer_jit",
+      "seconds": 75.83,
+      "ended_at": "2026-12-13T17:40:00.812+00:00"
+    },
+    {
+      "name": "cuda_graphs",
+      "seconds": 12.672,
+      "ended_at": "2026-12-13T17:40:13.485+00:00"
+    },
+    {
+      "name": "kv_cache",
+      "seconds": 5.679,
+      "ended_at": "2026-12-13T17:40:19.163+00:00"
+    },
+    {
+      "name": "http_server",
+      "seconds": 1.484,
+      "ended_at": "2026-12-13T17:40:20.648+00:00"
+    }
+  ],
+  "missing": [],
+  "kv_cache_tokens": 18944
+}
