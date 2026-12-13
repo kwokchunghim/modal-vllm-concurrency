@@ -78,7 +78,7 @@ ask: ## Budget-check, wait for the Server (may start an A10), then send one prom
 	uv run modal-vllm-concurrency approve boot
 	uv run modal-vllm-concurrency ask
 
-runs: ## Copy the Server containers' start-up records into results/runs/ and print each one
+runs: ## Copy the Server containers' records into results/runs/; print start-up and counters
 	uv run modal-vllm-concurrency runs
 
 test-integration: ## Run CLI integration tests

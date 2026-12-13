@@ -36,7 +36,7 @@ PHASES: Final = (
 _KV_TOKENS = re.compile(r"GPU KV cache size: ([\d,]+) tokens")
 
 
-def _iso(seconds: float) -> str:
+def iso(seconds: float) -> str:
     return datetime.fromtimestamp(seconds, UTC).isoformat(timespec="milliseconds")
 
 
@@ -85,11 +85,11 @@ class StartupLog:
         ready_at = self.ended.get(PHASES[-1].name)
         return {
             "task_id": task_id,
-            "started_at": _iso(self.started_at),
-            "ready_at": _iso(ready_at) if ready_at is not None else None,
+            "started_at": iso(self.started_at),
+            "ready_at": iso(ready_at) if ready_at is not None else None,
             "total_s": round(ready_at - self.started_at, 3) if ready_at is not None else None,
             "phases": [
-                {"name": name, "seconds": round(seconds, 3), "ended_at": _iso(end)}
+                {"name": name, "seconds": round(seconds, 3), "ended_at": iso(end)}
                 for name, seconds, end in rows
             ],
             "missing": self.missing(),
