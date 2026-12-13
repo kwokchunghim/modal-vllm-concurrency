@@ -244,11 +244,13 @@ Every live PR ends with `make stop`, then `make ps` showing 0.
   6. writes `results/stage-2/<run-id>/summary.md`;
   7. fails loudly if any check fails.
 
-  It also records Modal's own view (`Server.stats()`, including any vLLM statistics Modal collects itself) next to ours.
+  It also records Modal's own view (`Server.stats()`, including any vLLM statistics Modal collects itself) next to ours. The make target stops the app afterwards, whether the checks pass or not.
+
+  The seven checks: started from zero; one new container recorded; every start-up phase and the KV capacity present; every request completed with exactly `max_tokens`; warm TTFT p95 under 1 s and ITL p50 within 20–50 ms; counters gap-free, with every series, the warm requests running together, and final token totals equal to the client's (a sampler that stopped early leaves no gap, but its totals fall short); back to 0 containers.
 - **Changes:**
   - `smoke.py`, which orchestrates and checks, with the check logic kept pure and unit-tested;
   - `make smoke`;
-  - the first committed results: raw JSONL plus the summary.
+  - the first committed results in `results/stage-2/<run-id>/`: `summary.md`, `requests.jsonl`, the container's `startup.json` and `metrics.jsonl`, and `modal_stats.json`.
 - **On Modal afterwards:** the same app, scaled to 0, then stopped.
 - **Spend:** about $0.26.
 - **Done when:** `make smoke` passes end to end once, and its summary shows:
