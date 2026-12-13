@@ -148,3 +148,4 @@ Collected here so the detailed plans don't repeat the research.
   - There is no signal for whether a cold start created a snapshot or restored one.
   - Modal's vLLM examples pin three different old vLLM versions.
   - The autoscaler accepts request count only.
+  - "Proxy" names two unrelated features: proxy auth tokens (who may call an endpoint) and Proxies (static outbound IPs, Team and Enterprise plans). `@app.server(proxy=...)` is the static-IP one; auth is `unauthenticated=`.
