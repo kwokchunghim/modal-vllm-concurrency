@@ -109,7 +109,7 @@ The laptop and the container keep separate clocks, both synced over the network.
 | `make proxy-token` | Creates a proxy token once and writes it to `.env` without printing the secret | $0 |
 | `make deploy` | Deploys the server app. No container runs until a request arrives. | $0 |
 | `make ask` | Budget check, wait until ready, one completion | about $0.26 if it starts a container |
-| `make runs` | Copies container records from Volume `vllm-bench-runs` into `results/runs/` and prints each start-up | $0 |
+| `make runs` | Copies container records from Volume `vllm-bench-runs` into `results/runs/` (a local copy that git ignores) and prints each start-up | $0 |
 | `make probe N=4` | Budget check, then N concurrent streams per round (`N="1 4 16"` for several rounds), with TTFT and ITL saved | about $0.26 if it starts a container |
 | `make smoke` | Budget check, deploy, then the full Stage 2 check end to end | about $0.26 |
 
@@ -244,11 +244,14 @@ Every live PR ends with `make stop`, then `make ps` showing 0.
   6. writes `results/stage-2/<run-id>/summary.md`;
   7. fails loudly if any check fails.
 
-  It also records Modal's own view (`Server.stats()`, including any vLLM statistics Modal collects itself) next to ours.
+  It also records Modal's own view (`Server.stats()`, including any vLLM statistics Modal collects itself) next to ours. The make target stops the app afterwards, whether the checks pass or not.
+
+  The seven checks: started from zero; one new container recorded; every start-up phase and the KV capacity present; every request completed with exactly `max_tokens`; warm TTFT p95 under 1 s and ITL p50 within 20–50 ms; counters gap-free, with every series, the warm requests running together, and final token totals equal to the client's (a sampler that stopped early leaves no gap, but its totals fall short); back to 0 containers.
 - **Changes:**
   - `smoke.py`, which orchestrates and checks, with the check logic kept pure and unit-tested;
   - `make smoke`;
-  - the first committed results: raw JSONL plus the summary.
+  - the first committed results in `results/stage-2/<run-id>/`: `summary.md`, `requests.jsonl`, the container's `startup.json` and `metrics.jsonl`, and `modal_stats.json`;
+  - git ignores `results/runs/` and `results/probes/`, which are local working copies. Results a doc or PR cites are committed in a self-contained `results/stage-<n>/<run-id>/` folder.
 - **On Modal afterwards:** the same app, scaled to 0, then stopped.
 - **Spend:** about $0.26.
 - **Done when:** `make smoke` passes end to end once, and its summary shows:
@@ -260,15 +263,15 @@ Every live PR ends with `make stop`, then `make ps` showing 0.
   - containers back to 0.
 - **Test plan:**
   - Unit: each check passes on good fixture data and fails with a clear message on bad data (a missing phase, a counter gap, a request that never completed, containers still running).
-  - Live: `make smoke`, then `make spend` (the ledger against the bill, within $0.05 after the hourly lag), then `make ps` showing 0.
+  - Live: `make smoke`, then `make spend` (once the bill includes the run, it is at or below the ledger's estimates), then `make ps` showing 0.
 
 ## Stage 2 definition of done
 
 1. `make check-all` passes, and all 7 PRs are merged with green CI and human approval.
 2. `make smoke` passes from a clean state, and its committed summary contains the phase table, KV capacity, TTFT and ITL.
-3. Every container started in Stage 2 left a `startup.json` and a gap-free `metrics.jsonl`.
+3. Every container started since PR 5 left a `startup.json` and a gap-free `metrics.jsonl`. (PR 3's container ran before records existed; PR 4's saved only `startup.json`.)
 4. No secret appears in any commit or output. `.env` is ignored.
-5. `make spend`: Stage 2 runs are in the ledger, and the bill agrees within $0.05. The total stays under $3 for the stage.
+5. `make spend`: every Stage 2 run is in the ledger, and once the bill includes the last run, it is at or below the ledger's estimated total. Each entry is a planned upper bound (600 s busy) and real runs are shorter, so the bill comes in under it. The total stays under $3 for the stage.
 6. `make ps` shows 0 apps at the end.
 
 ## Risks

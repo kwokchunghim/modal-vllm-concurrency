@@ -19,3 +19,8 @@ coverage.xml
 htmlcov/
 
 .cache/
+
+# Local working copies: `make runs` mirrors the runs Volume here, `make probe` writes here.
+# Results a doc or PR cites are committed in results/stage-<n>/<run-id>/ instead.
+results/runs/
+results/probes/
