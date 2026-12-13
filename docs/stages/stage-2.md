@@ -160,7 +160,7 @@ Every live PR ends with `make stop`, then `make ps` showing 0.
 - **What's possible afterwards:** a deployed, authenticated endpoint. It starts a GPU container on the first request, loads the model from the Volume offline, answers, and scales back to zero.
 - **Changes:**
   - `server.py`: the App `vllm-bench-server` with project tags, the image, the Server class with the fixed choices above, and `@modal.exit` stopping vLLM.
-  - `client.py`: `wait_until_ready()`, which polls `/health` and treats 503 as "starting"; and `ask()`, one non-streaming completion.
+  - `client.py`: `wait_until_ready()`, which polls `/health`, treats 503 as "starting" and stops at once on any other error such as 401; and `ask()`, one non-streaming completion. Uses `httpx` (new pinned dependency), which PR 6 reuses for streaming.
   - `pins.py` gets the CUDA image tag and the server settings. `planned_runs.py` gets `boot`.
   - `make deploy` and `make ask`.
 - **On Modal afterwards:** App `vllm-bench-server` deployed with no containers. The image is built and cached.
@@ -188,7 +188,8 @@ Every live PR ends with `make stop`, then `make ps` showing 0.
 - **Done when:**
   - one `make ask` from zero produces a `startup.json` with every phase in order;
   - the phases add up to within 5 s of the measured total;
-  - the KV capacity is recorded and compared with the ~29k estimate (kept within ±30% or explained).
+  - the KV capacity is recorded and compared with the ~29k estimate (kept within ±30% or explained);
+  - `STARTUP_TIMEOUT_S` is lowered from the 20-minute guess to about twice the slowest measured start.
 - **Test plan:**
   - Unit: each real log line becomes the right event; unrelated lines are ignored; a missing phase is reported, not filled with zero; the events become ordered durations.
   - Live: the checks above, with the phase table pasted in the PR.
@@ -213,7 +214,7 @@ Every live PR ends with `make stop`, then `make ps` showing 0.
 - **Problem:** we know what the container does, not what a user sees.
 - **What's possible afterwards:** `make probe N=4` sends N concurrent streaming requests and writes `requests.jsonl`. Each line has send time, first-token time, every token's arrival time, token counts, status and error. It prints p50 and p95 TTFT and ITL.
 - **Changes:**
-  - `client.py`: an async streaming client using `httpx` (new pinned dependency); prompts that start with a unique run and request ID; `ignore_eos` with a fixed `max_tokens`.
+  - `client.py`: an async streaming client using `httpx` (added in PR 3); prompts that start with a unique run and request ID; `ignore_eos` with a fixed `max_tokens`.
   - `latency.py`: pure TTFT, ITL and percentile maths.
   - `make probe`.
 - **On Modal afterwards:** nothing new. **Spend:** about $0.26.

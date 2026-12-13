@@ -30,3 +30,15 @@ PROJECT_START: Final = "2026-12-12"
 HF_HUB_VERSION: Final = "2.7.0"
 HF_VOLUME: Final = "vllm-bench-hf"
 HF_CACHE_DIR: Final = "/hf-cache"
+
+# The vLLM Server (Stage 2). The CUDA base matches the CUDA 13.0 libraries torch 2.14 ships with.
+SERVER_APP: Final = f"{APP_PREFIX}-server"
+SERVER_CLASS: Final = "VllmServer"
+CUDA_IMAGE: Final = "nvidia/cuda:13.0.3-devel-ubuntu24.04"
+SERVED_MODEL_NAME: Final = "qwen3-8b"
+SERVER_PORT: Final = 8000
+MAX_MODEL_LEN: Final = 8192
+GPU_MEMORY_UTILIZATION: Final = 0.90
+# vLLM takes minutes to start; Modal's 30 s default would kill every start. Tighten once measured.
+STARTUP_TIMEOUT_S: Final = 20 * 60
+MAX_CONTAINERS: Final = 1

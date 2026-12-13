@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from importlib.metadata import version
 
-from modal_vllm_concurrency import apps, pins
+import httpx
+
+from modal_vllm_concurrency import apps, client, pins
 from modal_vllm_concurrency.cost import hourly_cost, storage_cost
 from modal_vllm_concurrency.manifest import fetch_manifest, write_manifest
 from modal_vllm_concurrency.planned_runs import GPU_CONTAINER, PHASE1_RUNS, planned_run
-from modal_vllm_concurrency.proxy_token import ensure_token
+from modal_vllm_concurrency.proxy_token import auth_headers, ensure_token
 from modal_vllm_concurrency.rates import Rates, load_rates, refresh_rates
 from modal_vllm_concurrency.spend import (
     LedgerEntry,
@@ -39,6 +42,8 @@ def build_parser() -> argparse.ArgumentParser:
     approve = subcommands.add_parser("approve", help="budget-check a planned run and log it")
     approve.add_argument("run", help="planned run key, e.g. weights-download")
     subcommands.add_parser("manifest", help="refresh configs/model_manifest.json from Hugging Face")
+    ask_parser = subcommands.add_parser("ask", help="wait for the Server, then send one prompt")
+    ask_parser.add_argument("--prompt", default="Explain what a KV cache is in one sentence.")
     subcommands.add_parser("proxy-token", help="create the Server proxy token once; allow it")
     return parser
 
@@ -67,7 +72,7 @@ def cost_report(rates: Rates) -> str:
     ]
     total = 0.0
     for run in PHASE1_RUNS:
-        estimate = run.estimate(rates)
+        estimate = run.estimate(rates) * run.repeats
         total += estimate
         lines.append(f"  stage {run.stage}  ${estimate:7.4f}  {run.name}")
     storage = storage_cost(MODEL_STORAGE_GIB, 1, rates)
@@ -149,6 +154,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         files = fetch_manifest()
         write_manifest(files)
         print(f"wrote configs/model_manifest.json ({len(files)} files)")
+        return 0
+    if arguments.command == "ask":
+        url = client.server_url()
+        with httpx.Client(headers=auth_headers(), timeout=120) as http:
+            ready = client.wait_until_ready(http, url, deadline_s=pins.STARTUP_TIMEOUT_S + 120)
+            print(f"ready after {ready.seconds:.1f} s ({ready.polls} health checks)")
+            started = time.monotonic()
+            answer = client.ask(http, url, arguments.prompt)
+        print(f"answered in {time.monotonic() - started:.2f} s, usage {answer['usage']}")
+        print(answer["text"].strip())
         return 0
     if arguments.command == "proxy-token":
         token_id, environment, created = ensure_token()

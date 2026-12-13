@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+
+from modal_vllm_concurrency.client import Ready, ask, wait_until_ready
+
+URL = "https://example.modal.run"
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def _client(answers: list[int | Exception], seen: list[httpx.Request]) -> httpx.Client:
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return httpx.Response(answer)
+
+    return httpx.Client(transport=httpx.MockTransport(handle), headers={"Modal-Key": "wk-abc"})
+
+
+def test_waits_through_start_up_answers_until_health_is_200() -> None:
+    seen: list[httpx.Request] = []
+    answers: list[int | Exception] = [503, 503, httpx.ConnectError("reset"), 502, 200]
+    clock = FakeClock()
+
+    ready = wait_until_ready(
+        _client(answers, seen), URL, deadline_s=60, clock=clock, sleep=clock.sleep
+    )
+
+    assert ready == Ready(seconds=4.0, polls=5)
+    assert {str(r.url) for r in seen} == {f"{URL}/health"}
+    assert all(r.headers["Modal-Key"] == "wk-abc" for r in seen)
+
+
+def test_auth_failure_stops_at_once_instead_of_waiting() -> None:
+    seen: list[httpx.Request] = []
+    clock = FakeClock()
+
+    with pytest.raises(RuntimeError, match="answered 401"):
+        wait_until_ready(_client([401], seen), URL, deadline_s=60, clock=clock, sleep=clock.sleep)
+    assert len(seen) == 1
+
+
+def test_gives_up_at_the_deadline() -> None:
+    seen: list[httpx.Request] = []
+    clock = FakeClock()
+
+    with pytest.raises(TimeoutError, match="not ready after 3 s"):
+        wait_until_ready(
+            _client([503] * 10, seen), URL, deadline_s=3, clock=clock, sleep=clock.sleep
+        )
+    assert len(seen) == 4
+
+
+def test_ask_sends_the_served_model_name_and_returns_text_and_usage() -> None:
+    sent: list[dict[str, object]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        usage = {"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12}
+        return httpx.Response(200, json={"choices": [{"text": " Cached keys."}], "usage": usage})
+
+    http = httpx.Client(transport=httpx.MockTransport(handle))
+
+    answer = ask(http, URL, "What is a KV cache?", max_tokens=3)
+
+    assert sent == [
+        {"model": "qwen3-8b", "prompt": "What is a KV cache?", "max_tokens": 3, "temperature": 0}
+    ]
+    assert answer == {
+        "text": " Cached keys.",
+        "usage": {"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12},
+    }
+
+
+def test_ask_raises_on_an_error_status() -> None:
+    http = httpx.Client(transport=httpx.MockTransport(lambda _request: httpx.Response(500)))
+
+    with pytest.raises(httpx.HTTPStatusError):
+        ask(http, URL, "hi")
