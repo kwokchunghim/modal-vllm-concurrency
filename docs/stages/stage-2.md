@@ -23,7 +23,7 @@ Stage 2 builds that instrument and proves it works with one automated smoke test
 
 | # | Goal | Why it matters later |
 |---|---|---|
-| G1 | An authenticated Modal Server serving Qwen3-8B with vLLM 0.35.0 on one A10. It loads weights from the Volume with internet access off and scales to zero after 60 s idle. | The thing every later run measures |
+| G1 | An authenticated Modal Server serving Qwen3-8B with vLLM 0.35.0 on one A10. It loads weights from the Volume with Hugging Face downloads switched off and scales to zero after 60 s idle. | The thing every later run measures |
 | G2 | Each container records when each start-up phase began and ended, and the KV cache capacity vLLM reports | Stage 3's start-time table; Stage 4's "time to start"; checks the ~29k-token estimate in `docs/plan.md` |
 | G3 | Each container records vLLM's counters once a second and saves them to a Volume, one file per container | Stage 4 needs per-container data. The public URL reaches an arbitrary container, so polling it can't give that. |
 | G4 | A client that streams completions and records TTFT, ITL and token counts for each request. Every prompt starts with a unique prefix, and output length is fixed. | Stage 4's latency numbers. A unique start stops vLLM's prefix cache from making repeated prompts nearly free. |
@@ -172,7 +172,7 @@ Every live PR ends with `make stop`, then `make ps` showing 0.
 - **Done when:**
   - `make deploy` succeeds and `make ps` shows the app with 0 tasks;
   - `make ask` gets a non-empty completion from a cold start;
-  - the container logs show weights read from `/hf-cache` with internet access off;
+  - the container logs show weights read from `/hf-cache` with Hugging Face downloads switched off;
   - after 60 s idle, `make ps` shows 0 tasks;
   - `make stop` leaves 0 apps.
 - **Test plan:**
