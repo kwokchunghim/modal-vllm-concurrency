@@ -68,7 +68,7 @@ The autoscaler gets the same signal, and users get the opposite outcome. A targe
 - *How:* a `uv` project, `modal==1.7.0`, vLLM 0.35.0, Qwen3-8B copied to a Modal Volume, and a cost model with tests.
 - *Result:* `make setup`, `make test`, `make cost` and `make weights` all work.
 
-**Stage 2 — One instrumented endpoint** · ~2 h, ~$1
+**Stage 2 — One instrumented endpoint** · ~3 h, ~$1.50
 - *What:* a working streaming endpoint on one A10 that reports its own cold-start phases and vLLM counters.
 - *Why:* this is the measuring instrument for everything else.
 - *How:* a Modal Server that launches `vllm serve` and timestamps each startup phase, plus a client that measures TTFT and ITL.
@@ -90,6 +90,7 @@ The autoscaler gets the same signal, and users get the opposite outcome. A targe
 **Stage 5 — Findings and teardown** · ~1 h, $0
 - *What:* two or three product observations, a short README, everything stopped, and spend reconciled.
 - *Why:* an observation only counts if it was reproduced by hand. Candidates from reading the docs are confirmed or dropped here.
+- *How:* a `make` target that deletes the model Volume, with a confirmation prompt, used only if the Volume is not kept for Phase 2. It costs about $1.38 a month while kept.
 - *Result:* `docs/dx_notes.md`, the two results pages, and confirmation that nothing is running.
 
 If time runs short, cut in this order: the generation-speed check, then the `eager` variant, then the charts. Stage 4's capacity table and first two burst runs are never cut.
@@ -113,7 +114,7 @@ If time runs short, cut in this order: the generation-speed check, then the `eag
 
 | Stage | Check |
 |---|---|
-| 1 | Offline tests pass; the Volume lists the model files |
+| 1 | Offline tests pass; `make weights-verify` reads every model file from the Volume with internet access off |
 | 2 | Automated smoke test: cold request, warm streams, counters present, container count back to 0 |
 | 3 | The results table regenerates from raw files with one command |
 | 4 | Requests sent = completed + failed; no gaps in counters; queueing visible in the long overload |
