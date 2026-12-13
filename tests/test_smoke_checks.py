@@ -209,6 +209,47 @@ def test_summary_says_when_modals_numbers_are_missing() -> None:
     assert "- Requests: 0 (by status: none)" in sparse
 
 
+def test_summary_puts_a_multi_line_error_on_one_line() -> None:
+    text = render_summary(
+        "RUN", [], 1.0, None, {}, [], {"error": "ConnectionError: lost\n# details"}
+    )
+
+    assert "- Could not read Modal's stats: ConnectionError: lost # details" in text
+    assert "\n# details" not in text
+
+
+def test_summary_shows_the_vllm_status_when_modal_has_no_vllm_figures() -> None:
+    inference = {"engine": "vllm", "status": "no_data", "percentile_stats": {}, "scalar_stats": {}}
+
+    text = render_summary(
+        "RUN", [], 1.0, None, {}, [], {"request_count": 1, "inference": inference}
+    )
+
+    assert "- vllm (no_data): no statistics" in text
+
+
+@pytest.mark.parametrize(
+    ("stats", "error"),
+    [
+        pytest.param({"Startup time (s)": {"percentiles": []}}, "KeyError", id="renamed-field"),
+        pytest.param(
+            {"Startup time (s)": {"unit": "s", "percentiles": [{"percentile": 50, "value": None}]}},
+            "TypeError",
+            id="missing-value",
+        ),
+    ],
+)
+def test_summary_still_writes_when_modals_stats_change_shape(
+    stats: dict[str, Any], error: str
+) -> None:
+    checks = [Check("Started from zero", [])]
+
+    text = render_summary("RUN", checks, 1.0, None, {}, [], {"container_percentile_stats": stats})
+
+    assert "**PASS**: 1 of 1 checks." in text
+    assert f"- Could not summarise Modal's stats ({error}); see `modal_stats.json`." in text
+
+
 def test_summary_shows_a_question_mark_for_values_the_container_did_not_report() -> None:
     startup = STARTUP | {"total_s": None, "kv_cache_tokens": None}
     samples = [*SAMPLES[:-1], SAMPLES[-1] | {"prompt_tokens_total": None}]

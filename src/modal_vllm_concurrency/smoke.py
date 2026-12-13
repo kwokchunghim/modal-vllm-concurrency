@@ -163,7 +163,7 @@ def _cell(text: str) -> str:
 def _modal_lines(modal_view: dict[str, Any]) -> list[str]:
     """Modal's `Server.stats()` in a few lines, whatever metrics it names."""
     if "error" in modal_view:
-        return [f"- Could not read Modal's stats: {modal_view['error']}"]
+        return [f"- Could not read Modal's stats: {' '.join(str(modal_view['error']).split())}"]
 
     def distribution(label: str, stats: dict[str, Any]) -> str:
         values = ", ".join(f"p{p['percentile']:g} {p['value']:.4g}" for p in stats["percentiles"])
@@ -186,6 +186,8 @@ def _modal_lines(modal_view: dict[str, Any]) -> list[str]:
         scalars = inference.get("scalar_stats", {})
         if scalars:
             lines.append(f"- {engine} " + ", ".join(f"{k} {v:.4g}" for k, v in scalars.items()))
+        if not percentiles and not scalars:
+            lines.append(f"- {engine}: no statistics")
     return lines
 
 
@@ -199,6 +201,14 @@ def render_summary(
     modal_view: dict[str, Any],
 ) -> str:
     passed = sum(check.passed for check in checks)
+    try:
+        modal_lines = _modal_lines(modal_view)
+    except (
+        Exception
+    ) as error:  # Modal's view is context only; a new shape must not lose the summary
+        modal_lines = [
+            f"- Could not summarise Modal's stats ({type(error).__name__}); see `modal_stats.json`."
+        ]
     lines = [
         f"# Stage 2 smoke test {run_id}",
         "",
@@ -258,7 +268,7 @@ def render_summary(
         "",
         "From `Server.stats()` over the run; recorded, not checked. All of it: `modal_stats.json`.",
         "",
-        *_modal_lines(modal_view),
+        *modal_lines,
         "",
     ]
     return "\n".join(lines)
