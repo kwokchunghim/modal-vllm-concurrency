@@ -14,7 +14,7 @@ from pathlib import Path
 import httpx
 import modal
 
-from modal_vllm_concurrency import apps, client, latency, pins, runs
+from modal_vllm_concurrency import apps, client, latency, pins, runs, smoke
 from modal_vllm_concurrency.cost import hourly_cost, storage_cost
 from modal_vllm_concurrency.counters import format_samples, load_samples
 from modal_vllm_concurrency.manifest import fetch_manifest, write_manifest
@@ -52,6 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     ask_parser.add_argument("--prompt", default="Explain what a KV cache is in one sentence.")
     subcommands.add_parser("proxy-token", help="create the Server proxy token once; allow it")
     subcommands.add_parser("runs", help="copy container records home; print each container")
+    subcommands.add_parser("smoke", help="the Stage 2 acceptance test (after approve and deploy)")
     probe = subcommands.add_parser("probe", help="budget-check, then concurrent streams")
     probe.add_argument("--n", type=positive_int, nargs="+", default=[4], help="requests per round")
     probe.add_argument("--max-tokens", type=positive_int, default=128, help="tokens per request")
@@ -244,6 +245,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if arguments.command == "probe":
         return run_probe(arguments.n, arguments.max_tokens)
+    if arguments.command == "smoke":
+        return smoke.run_smoke()
     raise AssertionError(f"unhandled command: {arguments.command}")
 
 
