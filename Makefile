@@ -88,7 +88,7 @@ probe: ## Budget-check, then N streams at once per round (N=4, N="1 4 16"); may 
 smoke: ## Budget-check, deploy, run the Stage 2 acceptance test end to end, then stop the app
 	uv run modal-vllm-concurrency approve smoke
 	uv run modal deploy -m modal_vllm_concurrency.server
-	uv run modal-vllm-concurrency smoke; status=$$?; uv run modal-vllm-concurrency stop; exit $$status
+	uv run modal-vllm-concurrency smoke; status=$$?; uv run modal-vllm-concurrency stop || status=1; exit $$status
 
 test-integration: ## Run CLI integration tests
 	uv run pytest tests/integration

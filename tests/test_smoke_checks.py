@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -9,8 +10,9 @@ import httpx
 import pytest
 from modal.types import FileEntry, FileEntryType
 
+from modal_vllm_concurrency import apps, pins, runs, smoke
 from modal_vllm_concurrency import client as client_module
-from modal_vllm_concurrency import runs, smoke
+from modal_vllm_concurrency.apps import AppRow
 from modal_vllm_concurrency.client import Ready
 from modal_vllm_concurrency.counters import gaps as gaps_in
 from modal_vllm_concurrency.counters import load_samples
@@ -56,7 +58,6 @@ def test_start_up_passes_on_the_real_record_and_names_what_is_missing() -> None:
         "vLLM never reported ready",
         "KV cache size not reported",
     ]
-    assert check_start_up(None) == ["no start-up record"]
 
 
 def test_requests_pass_when_all_finish_and_name_the_one_that_did_not() -> None:
@@ -76,6 +77,10 @@ def test_latency_passes_on_the_real_warm_round_and_fails_outside_the_limits() ->
     assert check_latency({"ttft_p95_s": 1.4, "itl_p50_s": 0.08}) == [
         "warm TTFT p95 1.4 s is over 1.0 s",
         "warm ITL p50 0.08 s is outside 0.02-0.05 s",
+    ]
+    assert check_latency({"ttft_p95_s": None, "itl_p50_s": None}) == [
+        "warm TTFT p95 not measured",
+        "warm ITL p50 not measured",
     ]
 
 
@@ -111,6 +116,46 @@ def test_counters_need_the_warm_requests_running_together_and_every_series() -> 
 def test_scaled_down() -> None:
     assert check_scaled_down(0) == []
     assert check_scaled_down(2) == ["2 container(s) still running after 240 s"]
+    assert check_scaled_down(None) == [
+        "never saw the container count: the app was not listed, or every listing failed"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("listings", "expected", "slept"),
+    [
+        pytest.param([1, 1, 0], 0, 10.0, id="drops-to-0"),
+        pytest.param([None], None, 0.0, id="app-not-listed"),
+        pytest.param(
+            [subprocess.CalledProcessError(1, "modal"), 0], 0, 5.0, id="retries-a-failure"
+        ),
+        pytest.param([1, 1, 1, 1], 1, 15.0, id="time-up"),
+        pytest.param([subprocess.CalledProcessError(1, "modal")] * 4, None, 15.0, id="all-fail"),
+    ],
+)
+def test_wait_for_scale_down(
+    monkeypatch: pytest.MonkeyPatch, listings: list[Any], expected: int | None, slept: float
+) -> None:
+    """Each listing is a container count, None for an app that is not listed, or an error."""
+
+    def list_active() -> list[AppRow]:
+        answer = listings.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        others = [AppRow("ap-2", "vllm-bench-weights", "deployed", 3)]
+        mine = [] if answer is None else [AppRow("ap-1", pins.SERVER_APP, "deployed", answer)]
+        return others + mine
+
+    now = [0.0]
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    monkeypatch.setattr(apps, "list_active", list_active)
+
+    tasks = smoke.wait_for_scale_down(timeout_s=12, poll_s=5, clock=lambda: now[0], sleep=sleep)
+
+    assert (tasks, now[0], listings) == (expected, slept, [])
 
 
 def test_summary_shows_the_result_phases_kv_and_latency() -> None:
@@ -128,6 +173,25 @@ def test_summary_shows_the_result_phases_kv_and_latency() -> None:
     assert "longest gap 1.0 s; peak running 16, waiting 0, KV cache 16.3%; missing: none." in text
     assert "Totals at the end: 709 prompt tokens, 2688 generated." in text
     assert '"request_count": 5' in text
+
+
+def test_summary_shows_a_question_mark_for_values_the_container_did_not_report() -> None:
+    startup = STARTUP | {"total_s": None, "kv_cache_tokens": None}
+    samples = [*SAMPLES[:-1], SAMPLES[-1] | {"prompt_tokens_total": None}]
+
+    text = render_summary("RUN", [], 1.0, startup, {}, samples, {})
+
+    assert "| **container total** | **?** |" in text
+    assert "KV cache capacity: **? tokens**." in text
+    assert "Totals at the end: ? prompt tokens, 2688 generated." in text
+
+
+def test_summary_keeps_each_check_on_one_table_row() -> None:
+    checks = [Check("Every request completed", ["r1: error <html>\n<body>bad | gateway"])]
+
+    text = render_summary("RUN", checks, 1.0, None, {}, [], {})
+
+    assert "| Every request completed | **FAIL** | r1: error <html> <body>bad \\| gateway |" in text
 
 
 # --- run_smoke end to end, offline ---
@@ -228,3 +292,43 @@ def test_run_smoke_fails_loudly_when_containers_stay_up(
         "FAIL  Scaled back to 0  2 container(s) still running after 240 s"
         in capsys.readouterr().out
     )
+
+
+def test_run_smoke_sends_nothing_when_a_container_is_already_running(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _offline_smoke(monkeypatch, tmp_path, tasks_after=0)
+    monkeypatch.setattr(smoke, "server_tasks", lambda: 1)
+    sent: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(500)
+
+    status = smoke.run_smoke(
+        results_dir=tmp_path / "stage-2", transport=httpx.MockTransport(handle)
+    )
+
+    assert (status, sent) == (1, [])
+    assert not (tmp_path / "stage-2").exists()
+    assert "1 container(s) already running" in capsys.readouterr().out
+
+
+def test_run_smoke_says_why_it_skipped_checks_when_two_containers_started(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    volume = _offline_smoke(monkeypatch, tmp_path, tasks_after=0)
+    second = json.loads(volume.files["ta-new/startup.json"]) | {"task_id": "ta-two"}
+    volume.files["ta-two/startup.json"] = json.dumps(second)
+
+    status = smoke.run_smoke(results_dir=tmp_path / "stage-2", transport=_fake_server())
+
+    summary = next((tmp_path / "stage-2").glob("*/summary.md")).read_text()
+    assert status == 1
+    assert (
+        "| One new container recorded | **FAIL** | expected 1 new container record, found 2 |"
+        in summary
+    )
+    skipped = "**FAIL** | skipped: found 2 new container records, expected 1 |"
+    assert f"| Start-up phases and KV capacity | {skipped}" in summary
+    assert f"| Counters complete and gap-free | {skipped}" in summary

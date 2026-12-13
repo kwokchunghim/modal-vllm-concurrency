@@ -17,7 +17,9 @@ import asyncio
 import dataclasses
 import json
 import shutil
+import subprocess
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -68,9 +70,7 @@ def check_one_container(records: list[dict[str, Any]]) -> list[str]:
     return [f"expected 1 new container record, found {len(records)}"]
 
 
-def check_start_up(record: dict[str, Any] | None) -> list[str]:
-    if record is None:
-        return ["no start-up record"]
+def check_start_up(record: dict[str, Any]) -> list[str]:
     problems = []
     if record["total_s"] is None:
         problems.append("vLLM never reported ready")
@@ -96,10 +96,14 @@ def check_requests(records: list[dict[str, Any]], sent: int, max_tokens: int) ->
 def check_latency(stats: dict[str, Any]) -> list[str]:
     problems = []
     ttft_p95, itl_p50 = stats["ttft_p95_s"], stats["itl_p50_s"]
-    if ttft_p95 is None or ttft_p95 > TTFT_P95_LIMIT_S:
+    if ttft_p95 is None:
+        problems.append("warm TTFT p95 not measured")
+    elif ttft_p95 > TTFT_P95_LIMIT_S:
         problems.append(f"warm TTFT p95 {ttft_p95} s is over {TTFT_P95_LIMIT_S} s")
     low, high = ITL_P50_RANGE_S
-    if itl_p50 is None or not low <= itl_p50 <= high:
+    if itl_p50 is None:
+        problems.append("warm ITL p50 not measured")
+    elif not low <= itl_p50 <= high:
         problems.append(f"warm ITL p50 {itl_p50} s is outside {low}-{high} s")
     return problems
 
@@ -132,6 +136,8 @@ def check_counters(samples: list[dict[str, Any]], requests: list[dict[str, Any]]
 
 
 def check_scaled_down(tasks_after: int | None) -> list[str]:
+    if tasks_after is None:
+        return ["never saw the container count: the app was not listed, or every listing failed"]
     if tasks_after:
         return [f"{tasks_after} container(s) still running after {SCALE_DOWN_TIMEOUT_S} s"]
     return []
@@ -142,6 +148,16 @@ def check_scaled_down(tasks_after: int | None) -> list[str]:
 
 def _ms(value: float | None) -> str:
     return "?" if value is None else f"{value * 1000:.0f}"
+
+
+def _show(value: float | None, spec: str) -> str:
+    """A value the container may not have reported: "?" when it is missing."""
+    return "?" if value is None else format(value, spec)
+
+
+def _cell(text: str) -> str:
+    """Text that stays in one Markdown table cell: one line, with its pipes escaped."""
+    return " ".join(text.split()).replace("|", "\\|")
 
 
 def render_summary(
@@ -163,7 +179,7 @@ def render_summary(
         "|---|---|---|",
         *(
             f"| {check.name} | {'pass' if check.passed else '**FAIL**'} | "
-            f"{'; '.join(check.problems) or '-'} |"
+            f"{_cell('; '.join(check.problems)) or '-'} |"
             for check in checks
         ),
         "",
@@ -178,10 +194,10 @@ def render_summary(
             "",
             "| Phase | Seconds |",
             "|---|---|",
-            *(f"| {row['name']} | {row['seconds']:.1f} |" for row in startup["phases"]),
-            f"| **container total** | **{startup['total_s']:.1f}** |",
+            *(f"| {row['name']} | {_show(row['seconds'], '.1f')} |" for row in startup["phases"]),
+            f"| **container total** | **{_show(startup['total_s'], '.1f')}** |",
             "",
-            f"KV cache capacity: **{startup['kv_cache_tokens']:,} tokens**.",
+            f"KV cache capacity: **{_show(startup['kv_cache_tokens'], ',')} tokens**.",
             "",
         ]
     lines += [
@@ -204,8 +220,8 @@ def render_summary(
         counters = format_samples(samples).strip().removeprefix("counters: ")
         lines += [
             counters[0].upper() + counters[1:] + ".",
-            f"Totals at the end: {last['prompt_tokens_total']:g} prompt tokens, "
-            f"{last['generation_tokens_total']:g} generated.",
+            f"Totals at the end: {_show(last['prompt_tokens_total'], 'g')} prompt tokens, "
+            f"{_show(last['generation_tokens_total'], 'g')} generated.",
             "",
         ]
     lines += [
@@ -230,13 +246,29 @@ def server_tasks() -> int | None:
     return sum(row.tasks for row in rows) if rows else None
 
 
-def wait_for_scale_down(timeout_s: float = SCALE_DOWN_TIMEOUT_S, poll_s: float = 5.0) -> int | None:
-    deadline = time.monotonic() + timeout_s
-    tasks = server_tasks()
-    while tasks and time.monotonic() < deadline:
-        time.sleep(poll_s)
-        tasks = server_tasks()
-    return tasks
+def wait_for_scale_down(
+    timeout_s: float = SCALE_DOWN_TIMEOUT_S,
+    poll_s: float = 5.0,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int | None:
+    """Poll until the Server has 0 containers or time is up; return the last count seen.
+
+    None means no count was seen: the app was not listed, or every listing failed. A failed
+    listing is retried at the next poll, so one network error does not end a paid run.
+    """
+    deadline = clock() + timeout_s
+    tasks: int | None = None
+    while True:
+        try:
+            tasks = server_tasks()
+            if not tasks:  # 0 containers, or the app is not listed
+                return tasks
+        except subprocess.SubprocessError as error:
+            print(f"listing apps failed, retrying: {error}")
+        if clock() >= deadline:
+            return tasks
+        sleep(poll_s)
 
 
 def modal_stats(since: float) -> dict[str, Any]:
@@ -258,11 +290,14 @@ def run_smoke(
 ) -> int:
     started = time.time()
     run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    out = results_dir / run_id
-    out.mkdir(parents=True, exist_ok=True)
-
     tasks_before = server_tasks()
     print(f"smoke {run_id}: {tasks_before} container(s) before the first request")
+    cold_start = check_cold_start(tasks_before)
+    if cold_start:  # the run cannot pass, so send nothing
+        print(f"not starting: {'; '.join(cold_start)}")
+        return 1
+    out = results_dir / run_id
+    out.mkdir(parents=True, exist_ok=True)
     url, headers = client.server_url(), auth_headers()
     with httpx.Client(headers=headers, timeout=120) as http:
         ready = client.wait_until_ready(http, url, deadline_s=pins.STARTUP_TIMEOUT_S + 120)
@@ -303,13 +338,17 @@ def run_smoke(
             samples = load_samples((folder / "metrics.jsonl").read_text())
 
     warm = latency.summary(rounds["warm"], MAX_TOKENS)
+    skipped = [f"skipped: found {len(new)} new container records, expected 1"]
     checks = [
-        Check("Started from zero", check_cold_start(tasks_before)),
+        Check("Started from zero", cold_start),
         Check("One new container recorded", check_one_container(new)),
-        Check("Start-up phases and KV capacity", check_start_up(startup)),
+        Check("Start-up phases and KV capacity", check_start_up(startup) if startup else skipped),
         Check("Every request completed", check_requests(requests, 1 + WARM_N, MAX_TOKENS)),
         Check("Warm TTFT and ITL in range", check_latency(warm)),
-        Check("Counters complete and gap-free", check_counters(samples, requests)),
+        Check(
+            "Counters complete and gap-free",
+            check_counters(samples, requests) if startup else skipped,
+        ),
         Check("Scaled back to 0", check_scaled_down(tasks_after)),
     ]
     summary = render_summary(
