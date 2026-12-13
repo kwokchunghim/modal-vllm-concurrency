@@ -142,17 +142,17 @@ Every live PR ends with `make stop`, then `make ps` showing 0.
 - **Problem:** Servers reject unauthenticated calls with 401. We don't want to turn auth off, and the repo has no safe way to hold a credential.
 - **What's possible afterwards:** local code can authenticate to this workspace's Servers without exposing the secret.
 - **Changes:**
-  - `make proxy-token` runs `modal workspace proxy-tokens create --json` and writes `MODAL_PROXY_TOKEN_ID` and `MODAL_PROXY_TOKEN_SECRET` to `.env` (mode 600). It refuses if they're already set.
-  - `client.py` gets `auth_headers()`, which reads the environment and fails clearly if the values are missing.
+  - `proxy_token.py`: `make proxy-token` calls Modal's Python API (`Workspace.proxy_tokens.create`), so the secret never appears in command output. It writes `MODAL_PROXY_TOKEN_ID` and `MODAL_PROXY_TOKEN_SECRET` to `.env` (mode 600), and refuses before creating anything if a token is already stored.
+  - `auth_headers()` reads the environment first, then `.env`, and fails clearly, naming any missing variable. PR 3's `client.py` uses it.
   - `.env.example` lists the variable names.
 - **On Modal afterwards:** one proxy token named `vllm-bench`. **Spend:** $0.
 - **Done when:**
   - `.env` holds the token and git ignores it;
   - the secret doesn't appear in any output or commit;
-  - `modal workspace proxy-tokens list` shows it.
+  - the token exists in the workspace under the name `vllm-bench`.
 - **Test plan:**
-  - Unit: `auth_headers()` builds both headers from a test environment; a missing variable gives an error naming it; writing `.env` refuses to overwrite existing values.
-  - Live: `make proxy-token`; `git check-ignore .env`; the token list shows `vllm-bench`; grep the session output and the diff for `ws-` and find nothing.
+  - Unit: `auth_headers()` builds both headers from `.env`, and environment variables win over it; a missing variable gives an error naming it; storing appends to `.env`, sets mode 600 and refuses to overwrite a stored token; creating refuses before calling Modal when a token is stored.
+  - Live: `make proxy-token`; `.env` is ignored by git; the token is listed in the workspace as `vllm-bench`; no `ws-` secret appears in the command output or the diff.
 - **Approval:** this creates a workspace credential, so it needs explicit approval before it runs.
 
 ### PR 3 · `feat/vllm-server` — vLLM serves Qwen3-8B on an A10
