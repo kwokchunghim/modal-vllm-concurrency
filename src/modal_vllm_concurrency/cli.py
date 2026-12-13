@@ -14,6 +14,7 @@ import modal
 
 from modal_vllm_concurrency import apps, client, pins, runs
 from modal_vllm_concurrency.cost import hourly_cost, storage_cost
+from modal_vllm_concurrency.counters import format_samples, load_samples
 from modal_vllm_concurrency.manifest import fetch_manifest, write_manifest
 from modal_vllm_concurrency.phases import format_record
 from modal_vllm_concurrency.planned_runs import GPU_CONTAINER, PHASE1_RUNS, planned_run
@@ -47,7 +48,7 @@ def build_parser() -> argparse.ArgumentParser:
     ask_parser = subcommands.add_parser("ask", help="wait for the Server, then send one prompt")
     ask_parser.add_argument("--prompt", default="Explain what a KV cache is in one sentence.")
     subcommands.add_parser("proxy-token", help="create the Server proxy token once; allow it")
-    subcommands.add_parser("runs", help="copy container records home; print each start-up")
+    subcommands.add_parser("runs", help="copy container records home; print each container")
     return parser
 
 
@@ -185,6 +186,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         for record in runs.startup_records():
             print()
             print(format_record(record))
+            metrics = runs.RESULTS_DIR / record["task_id"] / "metrics.jsonl"
+            if metrics.exists():
+                print(format_samples(load_samples(metrics.read_text())))
         return 0
     raise AssertionError(f"unhandled command: {arguments.command}")
 

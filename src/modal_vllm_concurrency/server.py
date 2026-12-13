@@ -1,8 +1,9 @@
 """The vLLM Server: Qwen3-8B on one A10, with weights read from the Volume and internet access off.
 
 Deploy with `make deploy`. Nothing runs, and nothing is billed, until a request arrives.
-`make ask` sends one, after the budget check. Each container times its own start-up
-and saves it to the runs Volume; `make runs` copies the records home.
+`make ask` sends one, after the budget check. Each container times its own start-up,
+then samples vLLM's counters once a second, and saves both to the runs Volume;
+`make runs` copies the records home.
 """
 
 from __future__ import annotations
@@ -13,11 +14,14 @@ import socket
 import subprocess
 import threading
 import time
+import traceback
+import urllib.request
 from pathlib import Path
 
 import modal
 
 from modal_vllm_concurrency import pins
+from modal_vllm_concurrency.counters import sample
 from modal_vllm_concurrency.phases import StartupLog, follow
 
 app = modal.App(pins.SERVER_APP, tags={"project": pins.PROJECT_TAG, "stage": "2"})
@@ -56,14 +60,61 @@ def vllm_command() -> list[str]:
     ]
 
 
-def save_startup(startup: StartupLog) -> None:
-    """Write this container's start-up record to the runs Volume and commit it."""
-    task_id = os.environ.get("MODAL_TASK_ID") or socket.gethostname()
-    path = Path(pins.RUNS_DIR) / task_id / "startup.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(startup.record(task_id), indent=2) + "\n")
-    runs.commit()
-    print(f"start-up record saved to {pins.RUNS_VOLUME}:/{task_id}/startup.json", flush=True)
+METRICS_URL = f"http://127.0.0.1:{pins.SERVER_PORT}/metrics"
+COMMIT_EVERY_S = 10
+
+
+def fetch_metrics() -> str:
+    with urllib.request.urlopen(METRICS_URL, timeout=2) as response:
+        return str(response.read().decode())
+
+
+def commit_runs() -> None:
+    try:
+        runs.commit()
+    except Exception:  # the next commit, or the one on exit, saves the same files
+        traceback.print_exc()
+
+
+class Recorder:
+    """This container's records on the runs Volume: start-up once, then counters every second.
+
+    Commits run on their own thread. One takes seconds, and neither the copy of vLLM's
+    output nor the counters should wait for it.
+    """
+
+    def __init__(self) -> None:
+        self.task_id = os.environ.get("MODAL_TASK_ID") or socket.gethostname()
+        self.folder = Path(pins.RUNS_DIR) / self.task_id
+        self.stopping = threading.Event()
+        self.threads: list[threading.Thread] = []
+
+    def on_ready(self, startup: StartupLog) -> None:
+        self.folder.mkdir(parents=True, exist_ok=True)
+        record = startup.record(self.task_id)
+        (self.folder / "startup.json").write_text(json.dumps(record, indent=2) + "\n")
+        for target in (self.sample_counters, self.commit_periodically):
+            thread = threading.Thread(target=target, daemon=True)
+            thread.start()
+            self.threads.append(thread)
+
+    def sample_counters(self) -> None:
+        with (self.folder / "metrics.jsonl").open("a") as out:
+            sample(fetch_metrics, out, time.time, self.stopping.wait)
+
+    def commit_periodically(self) -> None:
+        commit_runs()
+        print(f"start-up record saved to {pins.RUNS_VOLUME}:/{self.task_id}/", flush=True)
+        while not self.stopping.wait(COMMIT_EVERY_S):
+            commit_runs()
+
+    def finish(self) -> None:
+        """Stop sampling, let the threads end, then commit everything written."""
+        self.stopping.set()
+        for thread in self.threads:
+            thread.join(timeout=15)
+        commit_runs()
+        print(f"final commit to {pins.RUNS_VOLUME}:/{self.task_id}/", flush=True)
 
 
 @app.server(
@@ -82,10 +133,12 @@ class VllmServer:
     # Modal marks the container ready once vLLM listens on the port, which it does only
     # after the model is loaded and warmed up.
     process: subprocess.Popen[bytes]
+    recorder: Recorder
 
     @modal.enter()
     def start(self) -> None:
         startup = StartupLog(started_at=time.time())
+        self.recorder = Recorder()
         self.process = subprocess.Popen(
             vllm_command(),
             stdout=subprocess.PIPE,
@@ -96,11 +149,12 @@ class VllmServer:
         log = open(1, "wb", closefd=False)  # noqa: SIM115 - fd 1 stays open for the container
         threading.Thread(
             target=follow,
-            args=(self.process.stdout, log, startup, save_startup, time.time),
+            args=(self.process.stdout, log, startup, self.recorder.on_ready, time.time),
             daemon=True,
         ).start()
 
     @modal.exit()
     def stop(self) -> None:
+        self.recorder.finish()  # first, so the records are saved even if vLLM is slow to stop
         self.process.terminate()
         self.process.wait(timeout=30)
