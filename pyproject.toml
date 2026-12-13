@@ -23,7 +23,7 @@ modal-vllm-concurrency = "modal_vllm_concurrency.cli:main"
 dev = [
 "mypy==1.17.1",
   "pytest==8.4.2",
-  "ruff==0.12.12",
+  "ruff==0.17.6",
 ]
 
 [tool.uv]
