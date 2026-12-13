@@ -26,6 +26,7 @@ class PlannedRun:
     busy_container_seconds: float
     containers: int
     scaledown_window_s: float
+    repeats: int = 1  # how many times the run is planned; estimate() is for one
 
     def estimate(self, rates: Rates) -> float:
         return run_cost(
@@ -41,6 +42,16 @@ PHASE1_RUNS = (
     # One-off CPU jobs run with `modal run`, which stops the app on exit: no idle tail.
     PlannedRun("weights-download", 1, "weights download (~5 min)", CPU_JOB, 300, 1, 0),
     PlannedRun("weights-verify", 1, "weights verify (~1 min)", CPU_JOB, 60, 1, 0),
+    PlannedRun(
+        "boot",
+        2,
+        "server start from zero + a few requests (~10 min), x4",
+        GPU_CONTAINER,
+        600,
+        1,
+        TAIL,
+        repeats=4,
+    ),
     PlannedRun("smoke", 2, "smoke test (~10 min)", GPU_CONTAINER, 600, 1, TAIL),
     PlannedRun(
         "cold-starts",

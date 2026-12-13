@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 PROFILE := python-core
 PRE_COMMIT := uvx --from pre-commit==4.3.0 pre-commit
-.PHONY: help sync lock hooks format format-check lint typecheck test build quality-all check check-all test-integration github-protect setup pins ps stop rates cost spend manifest weights weights-verify proxy-token
+.PHONY: help sync lock hooks format format-check lint typecheck test build quality-all check check-all test-integration github-protect setup pins ps stop rates cost spend manifest weights weights-verify proxy-token deploy ask
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "}; /^[a-zA-Z_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -70,6 +70,13 @@ weights-verify: ## Budget-check, then check the Volume's model files with intern
 
 proxy-token: ## Create the Servers' proxy token once (.env); allow it in the deploy environment
 	uv run modal-vllm-concurrency proxy-token
+
+deploy: ## Deploy the vLLM Server (no container runs, and nothing is billed, until a request)
+	uv run modal deploy -m modal_vllm_concurrency.server
+
+ask: ## Budget-check, wait for the Server (may start an A10), then send one prompt
+	uv run modal-vllm-concurrency approve boot
+	uv run modal-vllm-concurrency ask
 
 test-integration: ## Run CLI integration tests
 	uv run pytest tests/integration

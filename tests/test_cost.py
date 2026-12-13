@@ -4,7 +4,7 @@ import pytest
 
 from modal_vllm_concurrency import pins
 from modal_vllm_concurrency.cost import Resources, hourly_cost, run_cost, storage_cost
-from modal_vllm_concurrency.planned_runs import PHASE1_RUNS
+from modal_vllm_concurrency.planned_runs import PHASE1_RUNS, planned_run
 from modal_vllm_concurrency.rates import Rates
 
 RATES = Rates(
@@ -57,7 +57,15 @@ def test_storage_for_the_model_for_one_month() -> None:
 
 
 def test_phase1_plan_fits_well_inside_the_cap() -> None:
-    total = sum(run.estimate(RATES) for run in PHASE1_RUNS) + storage_cost(15.3, 1, RATES)
+    runs = sum(run.estimate(RATES) * run.repeats for run in PHASE1_RUNS)
+    total = runs + storage_cost(15.3, 1, RATES)
 
-    assert total == pytest.approx(5.0494, abs=1e-4)
+    assert total == pytest.approx(6.1019, abs=1e-4)
     assert total < pins.PHASE1_CAP_USD / 2  # leaves at least half the cap for retries
+
+
+def test_each_server_boot_is_approved_at_one_start_and_planned_four_times() -> None:
+    boot = planned_run("boot")
+
+    assert boot.estimate(RATES) == pytest.approx(0.2631, abs=1e-4)
+    assert boot.repeats == 4
