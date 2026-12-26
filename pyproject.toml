@@ -13,7 +13,7 @@ authors = [{ name = "Tony Kwok" }]
 dependencies = [
     "httpx==0.29.0",
     "huggingface-hub[hf-xet]==2.7.0",
-    "modal==1.7.0",
+    "modal==1.7.1",
 ]
 
 [project.scripts]
